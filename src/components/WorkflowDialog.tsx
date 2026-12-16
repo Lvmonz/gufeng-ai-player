@@ -79,7 +79,9 @@ export function WorkflowDialog({
                   <div className="rounded-lg border bg-muted/40 p-2.5">
                     <div className="text-muted-foreground mb-1">生成引擎</div>
                     <div className="font-mono font-medium truncate">
-                      {workflow.model.replace("text-music-rhart-audio-", "")}
+                      {workflow.model
+                        .replace("text-music-rhart-audio-", "")
+                        .replace("text-music-mureka-ai-", "")}
                     </div>
                   </div>
                   <div className="rounded-lg border bg-muted/40 p-2.5">

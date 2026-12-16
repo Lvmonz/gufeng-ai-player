@@ -54,6 +54,13 @@ import {
 type RepeatMode = "all" | "one" | "off";
 type SortBy = "index" | "score" | "bpm_asc" | "bpm_desc";
 
+const SORT_LABELS: Record<SortBy, string> = {
+  index: "默认榜单序",
+  score: "客观分最高",
+  bpm_asc: "节奏由慢到快",
+  bpm_desc: "节奏由快到慢",
+};
+
 interface PlayerWorkspaceProps {
   catalog: MusicCatalog;
 }
@@ -71,7 +78,10 @@ export function PlayerWorkspace({ catalog }: PlayerWorkspaceProps) {
   );
   const [isPlaying, setIsPlaying] = useState<boolean>(false);
   const [currentTime, setCurrentTime] = useState<number>(0);
-  const [duration, setDuration] = useState<number>(0);
+  const [duration, setDuration] = useState<number>(
+    catalog.tracks[0]?.durationSec ?? 0
+  );
+  const [audioError, setAudioError] = useState<string | null>(null);
   const [volume, setVolume] = useState<number>(0.85);
   const [isMuted, setIsMuted] = useState<boolean>(false);
   const [shuffle, setShuffle] = useState<boolean>(false);
@@ -123,6 +133,8 @@ export function PlayerWorkspace({ catalog }: PlayerWorkspaceProps) {
   const playTrack = useCallback((track: TrackItem) => {
     setCurrentTrackId(track.id);
     setCurrentTime(0);
+    setDuration(track.durationSec || 0);
+    setAudioError(null);
     setIsPlaying(true);
   }, []);
 
@@ -259,6 +271,11 @@ export function PlayerWorkspace({ catalog }: PlayerWorkspaceProps) {
         onLoadedMetadata={(e) =>
           setDuration(e.currentTarget.duration || currentTrack?.durationSec || 0)
         }
+        onCanPlay={() => setAudioError(null)}
+        onError={() => {
+          setIsPlaying(false);
+          setAudioError("音频资源加载失败，请稍后重试或切换下一首");
+        }}
         onEnded={() => playNext(true)}
         onPlay={() => setIsPlaying(true)}
         onPause={() => setIsPlaying(false)}
@@ -373,7 +390,13 @@ export function PlayerWorkspace({ catalog }: PlayerWorkspaceProps) {
               onValueChange={(v) => setArchetypeFilter(v ?? "ALL")}
             >
               <SelectTrigger className="w-full sm:w-48 bg-card/60 border-border/70">
-                <SelectValue placeholder="全部分类流派" />
+                <SelectValue placeholder="全部分类流派">
+                  {(v: string | null) =>
+                    !v || v === "ALL"
+                      ? "全部配器流派"
+                      : (ARCHETYPE_LABELS[v] ?? v)
+                  }
+                </SelectValue>
               </SelectTrigger>
               <SelectContent>
                 <SelectItem value="ALL">全部配器流派</SelectItem>
@@ -389,7 +412,11 @@ export function PlayerWorkspace({ catalog }: PlayerWorkspaceProps) {
               onValueChange={(v) => setSortBy((v as SortBy) ?? "index")}
             >
               <SelectTrigger className="w-full sm:w-36 bg-card/60 border-border/70">
-                <SelectValue placeholder="排序方式" />
+                <SelectValue placeholder="排序方式">
+                  {(v: string | null) =>
+                    SORT_LABELS[(v as SortBy) ?? "index"] ?? "默认榜单序"
+                  }
+                </SelectValue>
               </SelectTrigger>
               <SelectContent>
                 <SelectItem value="index">默认榜单序</SelectItem>
@@ -584,9 +611,13 @@ export function PlayerWorkspace({ catalog }: PlayerWorkspaceProps) {
                   {currentTrack ? currentTrack.title : "未选择曲目"}
                 </div>
                 <div className="text-xs text-muted-foreground truncate">
-                  {currentTrack
-                    ? `${currentTrack.artist} · ${currentTrack.key}`
-                    : "点击列表播放 AI 逆向作品"}
+                  {audioError ? (
+                    <span className="text-rose-400">{audioError}</span>
+                  ) : currentTrack ? (
+                    `${currentTrack.artist} · ${currentTrack.key}`
+                  ) : (
+                    "点击列表播放 AI 逆向作品"
+                  )}
                 </div>
               </div>
             </div>
