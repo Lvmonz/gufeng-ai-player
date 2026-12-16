@@ -1,0 +1,727 @@
+"use client";
+
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
+import { Card } from "@/components/ui/card";
+import { Input } from "@/components/ui/input";
+import { ScrollArea } from "@/components/ui/scroll-area";
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select";
+import { Separator } from "@/components/ui/separator";
+import {
+  Sheet,
+  SheetContent,
+  SheetHeader,
+  SheetTitle,
+  SheetTrigger,
+} from "@/components/ui/sheet";
+import { Slider } from "@/components/ui/slider";
+import {
+  Tooltip,
+  TooltipContent,
+  TooltipTrigger,
+} from "@/components/ui/tooltip";
+import { LyricsPanel } from "@/components/LyricsPanel";
+import { WorkflowDialog } from "@/components/WorkflowDialog";
+import { ARCHETYPE_LABELS, formatDuration } from "@/lib/catalog";
+import { cn } from "@/lib/utils";
+import type { MusicCatalog, TrackItem } from "@/types/music";
+import {
+  Cpu,
+  Disc3,
+  FileCode2,
+  ListMusic,
+  Pause,
+  Play,
+  Repeat,
+  Repeat1,
+  Search,
+  ShieldCheck,
+  Shuffle,
+  SkipBack,
+  SkipForward,
+  Sparkles,
+  Volume2,
+  VolumeX,
+} from "lucide-react";
+
+type RepeatMode = "all" | "one" | "off";
+type SortBy = "index" | "score" | "bpm_asc" | "bpm_desc";
+
+interface PlayerWorkspaceProps {
+  catalog: MusicCatalog;
+}
+
+export function PlayerWorkspace({ catalog }: PlayerWorkspaceProps) {
+  const audioRef = useRef<HTMLAudioElement | null>(null);
+
+  const [selectedArtist, setSelectedArtist] = useState<string>("ALL");
+  const [searchQuery, setSearchQuery] = useState<string>("");
+  const [archetypeFilter, setArchetypeFilter] = useState<string>("ALL");
+  const [sortBy, setSortBy] = useState<SortBy>("index");
+
+  const [currentTrackId, setCurrentTrackId] = useState<string | null>(
+    catalog.tracks[0]?.id ?? null
+  );
+  const [isPlaying, setIsPlaying] = useState<boolean>(false);
+  const [currentTime, setCurrentTime] = useState<number>(0);
+  const [duration, setDuration] = useState<number>(0);
+  const [volume, setVolume] = useState<number>(0.85);
+  const [isMuted, setIsMuted] = useState<boolean>(false);
+  const [shuffle, setShuffle] = useState<boolean>(false);
+  const [repeatMode, setRepeatMode] = useState<RepeatMode>("all");
+
+  const [workflowTrack, setWorkflowTrack] = useState<TrackItem | null>(null);
+  const [workflowOpen, setWorkflowOpen] = useState<boolean>(false);
+
+  const filteredTracks = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase();
+    const list = catalog.tracks.filter((t) => {
+      if (selectedArtist !== "ALL" && t.artistSlug !== selectedArtist) {
+        return false;
+      }
+      if (archetypeFilter !== "ALL" && t.archetype !== archetypeFilter) {
+        return false;
+      }
+      if (q) {
+        const hay = `${t.title} ${t.artist} ${t.album} ${t.key}`.toLowerCase();
+        if (!hay.includes(q)) return false;
+      }
+      return true;
+    });
+
+    const sorted = [...list];
+    if (sortBy === "score") {
+      sorted.sort((a, b) => b.eval.compositeObj - a.eval.compositeObj);
+    } else if (sortBy === "bpm_asc") {
+      sorted.sort((a, b) => a.bpm - b.bpm);
+    } else if (sortBy === "bpm_desc") {
+      sorted.sort((a, b) => b.bpm - a.bpm);
+    } else {
+      sorted.sort((a, b) =>
+        a.artistSlug === b.artistSlug
+          ? a.index - b.index
+          : a.artistSlug.localeCompare(b.artistSlug)
+      );
+    }
+    return sorted;
+  }, [catalog.tracks, selectedArtist, archetypeFilter, searchQuery, sortBy]);
+
+  const currentTrack = useMemo(
+    () => catalog.tracks.find((t) => t.id === currentTrackId) ?? null,
+    [catalog.tracks, currentTrackId]
+  );
+
+  const activeQueue = filteredTracks.length > 0 ? filteredTracks : catalog.tracks;
+
+  const playTrack = useCallback((track: TrackItem) => {
+    setCurrentTrackId(track.id);
+    setCurrentTime(0);
+    setIsPlaying(true);
+  }, []);
+
+  const playNext = useCallback(
+    (autoTriggered = false) => {
+      if (activeQueue.length === 0) return;
+      if (autoTriggered && repeatMode === "one") {
+        const el = audioRef.current;
+        if (el) {
+          el.currentTime = 0;
+          void el.play();
+        }
+        return;
+      }
+      if (shuffle && activeQueue.length > 1) {
+        const candidates = activeQueue.filter((t) => t.id !== currentTrackId);
+        const pick = candidates[Math.floor(Math.random() * candidates.length)];
+        if (pick) playTrack(pick);
+        return;
+      }
+      const idx = activeQueue.findIndex((t) => t.id === currentTrackId);
+      if (idx === -1) {
+        playTrack(activeQueue[0]);
+        return;
+      }
+      if (idx + 1 < activeQueue.length) {
+        playTrack(activeQueue[idx + 1]);
+      } else if (repeatMode === "all" || !autoTriggered) {
+        playTrack(activeQueue[0]);
+      } else {
+        setIsPlaying(false);
+      }
+    },
+    [activeQueue, currentTrackId, playTrack, repeatMode, shuffle]
+  );
+
+  const playPrev = useCallback(() => {
+    if (activeQueue.length === 0) return;
+    if (currentTime > 4 && audioRef.current) {
+      audioRef.current.currentTime = 0;
+      return;
+    }
+    const idx = activeQueue.findIndex((t) => t.id === currentTrackId);
+    if (idx <= 0) {
+      playTrack(activeQueue[activeQueue.length - 1]);
+    } else {
+      playTrack(activeQueue[idx - 1]);
+    }
+  }, [activeQueue, currentTime, currentTrackId, playTrack]);
+
+  const togglePlay = useCallback(() => {
+    const el = audioRef.current;
+    if (!el || !currentTrack) return;
+    if (isPlaying) {
+      el.pause();
+      setIsPlaying(false);
+    } else {
+      void el.play().then(() => setIsPlaying(true)).catch(() => setIsPlaying(false));
+    }
+  }, [currentTrack, isPlaying]);
+
+  useEffect(() => {
+    const el = audioRef.current;
+    if (!el || !currentTrack?.audioUrl) return;
+    el.src = currentTrack.audioUrl;
+    el.load();
+    if (isPlaying) {
+      void el.play().catch(() => setIsPlaying(false));
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [currentTrack?.id, currentTrack?.audioUrl]);
+
+  useEffect(() => {
+    const el = audioRef.current;
+    if (!el) return;
+    el.volume = isMuted ? 0 : volume;
+  }, [volume, isMuted]);
+
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      const target = e.target as HTMLElement | null;
+      if (
+        target &&
+        (target.tagName === "INPUT" ||
+          target.tagName === "TEXTAREA" ||
+          target.isContentEditable)
+      ) {
+        return;
+      }
+      if (e.code === "Space") {
+        e.preventDefault();
+        togglePlay();
+      } else if (e.code === "ArrowRight" && e.altKey) {
+        e.preventDefault();
+        playNext(false);
+      } else if (e.code === "ArrowLeft" && e.altKey) {
+        e.preventDefault();
+        playPrev();
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [togglePlay, playNext, playPrev]);
+
+  const seekTo = useCallback((sec: number) => {
+    const el = audioRef.current;
+    if (!el) return;
+    el.currentTime = sec;
+    setCurrentTime(sec);
+  }, []);
+
+  const cycleRepeat = () => {
+    setRepeatMode((prev) =>
+      prev === "all" ? "one" : prev === "one" ? "off" : "all"
+    );
+  };
+
+  const openWorkflowModal = (track: TrackItem) => {
+    setWorkflowTrack(track);
+    setWorkflowOpen(true);
+  };
+
+  const availableArchetypes = useMemo(() => {
+    const set = new Set(catalog.tracks.map((t) => t.archetype));
+    return Array.from(set);
+  }, [catalog.tracks]);
+
+  return (
+    <div className="min-h-screen flex flex-col pb-28">
+      <audio
+        ref={audioRef}
+        preload="metadata"
+        onTimeUpdate={(e) => setCurrentTime(e.currentTarget.currentTime)}
+        onLoadedMetadata={(e) =>
+          setDuration(e.currentTarget.duration || currentTrack?.durationSec || 0)
+        }
+        onEnded={() => playNext(true)}
+        onPlay={() => setIsPlaying(true)}
+        onPause={() => setIsPlaying(false)}
+      />
+
+      {/* Top Editorial Banner */}
+      <header className="border-b border-border/60 bg-card/40 backdrop-blur-md">
+        <div className="max-w-7xl mx-auto px-4 sm:px-6 py-6 flex flex-col md:flex-row md:items-end justify-between gap-4">
+          <div>
+            <div className="flex flex-wrap items-center gap-2 mb-2">
+              <Badge className="bg-amber-500/15 text-amber-300 border-amber-500/30 hover:bg-amber-500/20">
+                <Sparkles className="size-3 mr-1" />
+                guofeng-song-craft Pure 0→1
+              </Badge>
+              <Badge
+                variant="outline"
+                className="border-teal-500/30 text-teal-300 text-[11px]"
+              >
+                <ShieldCheck className="size-3 mr-1" />
+                Doctrine Zero · 零原曲音频注入
+              </Badge>
+              <Badge variant="outline" className="text-[11px] font-mono">
+                -14.0 LUFS / 320kbps MP3
+              </Badge>
+            </div>
+            <h1 className="font-guofeng text-2xl sm:text-3xl font-bold tracking-tight bg-gradient-to-r from-amber-100 via-amber-200 to-teal-200 bg-clip-text text-transparent">
+              清徽雅韵 · 十二位古风女歌手 AI 逆向原创典藏馆
+            </h1>
+            <p className="text-xs sm:text-sm text-muted-foreground mt-1.5 max-w-2xl">
+              基于网易云无损音轨声学拆解（调式 / BPM / 鼓伴弧线 /
+              气口分句）逆向编译 RunningHub Suno-V6-Wild 工作流并经三关门禁优选。
+            </p>
+          </div>
+
+          <div className="flex items-center gap-3 text-xs shrink-0">
+            <Card className="px-3.5 py-2 bg-background/60 border-border/70 flex flex-row items-center gap-4">
+              <div>
+                <div className="text-muted-foreground text-[10px]">收录歌手</div>
+                <div className="font-semibold text-base text-amber-300">
+                  {catalog.artists.length} 位
+                </div>
+              </div>
+              <Separator orientation="vertical" className="h-7" />
+              <div>
+                <div className="text-muted-foreground text-[10px]">独唱原创曲目</div>
+                <div className="font-semibold text-base text-teal-300">
+                  {catalog.totalTracks} 首
+                </div>
+              </div>
+            </Card>
+          </div>
+        </div>
+      </header>
+
+      {/* Main Content */}
+      <main className="flex-1 max-w-7xl w-full mx-auto px-4 sm:px-6 py-6 grid grid-cols-1 lg:grid-cols-12 gap-6">
+        {/* Left Library Column */}
+        <section className="lg:col-span-8 flex flex-col gap-4 min-w-0">
+          {/* Artist Selector Pills */}
+          <Card className="p-3 bg-card/60 border-border/70">
+            <div className="flex flex-wrap gap-1.5">
+              <Button
+                size="sm"
+                variant={selectedArtist === "ALL" ? "default" : "ghost"}
+                onClick={() => setSelectedArtist("ALL")}
+                className={cn(
+                  "h-8 text-xs",
+                  selectedArtist === "ALL" &&
+                    "bg-amber-500 text-zinc-950 hover:bg-amber-400"
+                )}
+              >
+                全部歌手 ({catalog.totalTracks})
+              </Button>
+              {catalog.artists.map((artist) => {
+                const active = selectedArtist === artist.slug;
+                return (
+                  <Button
+                    key={artist.slug}
+                    size="sm"
+                    variant={active ? "default" : "secondary"}
+                    onClick={() => setSelectedArtist(artist.slug)}
+                    className={cn(
+                      "h-8 text-xs",
+                      active
+                        ? "bg-amber-500 text-zinc-950 hover:bg-amber-400"
+                        : "bg-secondary/70 hover:bg-secondary"
+                    )}
+                  >
+                    {artist.name}
+                    <span className="ml-1 opacity-70 font-mono text-[10px]">
+                      {artist.trackCount}
+                    </span>
+                  </Button>
+                );
+              })}
+            </div>
+          </Card>
+
+          {/* Search & Filter Bar */}
+          <div className="flex flex-col sm:flex-row gap-2.5">
+            <div className="relative flex-1">
+              <Search className="size-4 absolute left-3 top-1/2 -translate-y-1/2 text-muted-foreground" />
+              <Input
+                value={searchQuery}
+                onChange={(e) => setSearchQuery(e.target.value)}
+                placeholder="搜索歌名、歌手、专辑或调式（如 D major）..."
+                className="pl-9 bg-card/60 border-border/70"
+              />
+            </div>
+            <Select
+              value={archetypeFilter}
+              onValueChange={(v) => setArchetypeFilter(v ?? "ALL")}
+            >
+              <SelectTrigger className="w-full sm:w-48 bg-card/60 border-border/70">
+                <SelectValue placeholder="全部分类流派" />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value="ALL">全部配器流派</SelectItem>
+                {availableArchetypes.map((arch) => (
+                  <SelectItem key={arch} value={arch}>
+                    {ARCHETYPE_LABELS[arch] ?? arch}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+            <Select
+              value={sortBy}
+              onValueChange={(v) => setSortBy((v as SortBy) ?? "index")}
+            >
+              <SelectTrigger className="w-full sm:w-36 bg-card/60 border-border/70">
+                <SelectValue placeholder="排序方式" />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value="index">默认榜单序</SelectItem>
+                <SelectItem value="score">客观分最高</SelectItem>
+                <SelectItem value="bpm_asc">节奏由慢到快</SelectItem>
+                <SelectItem value="bpm_desc">节奏由快到慢</SelectItem>
+              </SelectContent>
+            </Select>
+          </div>
+
+          {/* Track List */}
+          <Card className="bg-card/60 border-border/70 overflow-hidden">
+            {filteredTracks.length === 0 ? (
+              <div className="py-16 text-center text-muted-foreground text-sm">
+                <ListMusic className="size-10 mx-auto mb-3 opacity-40" />
+                {catalog.totalTracks === 0
+                  ? "曲库正在生成并上传线上资源，请稍候刷新。"
+                  : "未找到匹配的曲目，请调整搜索或筛选条件。"}
+              </div>
+            ) : (
+              <ScrollArea className="h-[62vh]">
+                <div className="divide-y divide-border/50">
+                  {filteredTracks.map((track, idx) => {
+                    const isCurrent = track.id === currentTrackId;
+                    const playingThis = isCurrent && isPlaying;
+                    return (
+                      <div
+                        key={track.id}
+                        className={cn(
+                          "px-4 py-3 flex items-center justify-between gap-3 transition-colors group hover:bg-muted/40",
+                          isCurrent && "bg-amber-500/10"
+                        )}
+                      >
+                        <button
+                          type="button"
+                          onClick={() =>
+                            isCurrent ? togglePlay() : playTrack(track)
+                          }
+                          className="flex items-center gap-3.5 min-w-0 flex-1 text-left"
+                        >
+                          <div
+                            className={cn(
+                              "size-9 rounded-lg flex items-center justify-center shrink-0 transition-colors font-mono text-xs",
+                              isCurrent
+                                ? "bg-amber-500 text-zinc-950"
+                                : "bg-muted/70 text-muted-foreground group-hover:bg-amber-500/20 group-hover:text-amber-300"
+                            )}
+                          >
+                            {playingThis ? (
+                              <Pause className="size-4 fill-current" />
+                            ) : isCurrent ? (
+                              <Play className="size-4 fill-current ml-0.5" />
+                            ) : (
+                              <span>{String(idx + 1).padStart(2, "0")}</span>
+                            )}
+                          </div>
+
+                          <div className="min-w-0 flex-1">
+                            <div className="flex items-center gap-2">
+                              <span
+                                className={cn(
+                                  "font-medium truncate text-sm",
+                                  isCurrent && "text-amber-200 font-semibold"
+                                )}
+                              >
+                                {track.title}
+                              </span>
+                              {track.workflow.fallbackTriggered && (
+                                <Badge
+                                  variant="outline"
+                                  className="text-[9px] h-4 px-1 border-sky-500/30 text-sky-300"
+                                >
+                                  Mureka-O2
+                                </Badge>
+                              )}
+                            </div>
+                            <div className="flex flex-wrap items-center gap-x-2.5 gap-y-0.5 text-[11px] text-muted-foreground mt-0.5">
+                              <span className="text-foreground/80">
+                                {track.artist}
+                              </span>
+                              <span>·</span>
+                              <span className="truncate max-w-[160px]">
+                                {track.album}
+                              </span>
+                              <span className="hidden sm:inline">·</span>
+                              <span className="hidden sm:inline font-mono">
+                                {track.key} / {Math.round(track.bpm)} BPM
+                              </span>
+                            </div>
+                          </div>
+                        </button>
+
+                        <div className="flex items-center gap-2 shrink-0">
+                          <Tooltip>
+                            <TooltipTrigger
+                              render={
+                                <Badge
+                                  variant="secondary"
+                                  className="hidden md:inline-flex font-mono text-[10px] bg-background/70"
+                                />
+                              }
+                            >
+                              {track.eval.compositeObj.toFixed(1)}分
+                            </TooltipTrigger>
+                            <TooltipContent>
+                              G1 {track.eval.g1Obj.toFixed(1)} · G2{" "}
+                              {track.eval.g2Obj.toFixed(1)} · G3{" "}
+                              {track.eval.g3Obj.toFixed(1)}
+                            </TooltipContent>
+                          </Tooltip>
+
+                          <span className="text-xs font-mono text-muted-foreground w-11 text-right">
+                            {formatDuration(track.durationSec)}
+                          </span>
+
+                          <Tooltip>
+                            <TooltipTrigger
+                              render={
+                                <Button
+                                  variant="ghost"
+                                  size="icon-sm"
+                                  onClick={() => openWorkflowModal(track)}
+                                  className="text-muted-foreground hover:text-amber-300"
+                                />
+                              }
+                            >
+                              <Cpu className="size-4" />
+                            </TooltipTrigger>
+                            <TooltipContent>查看逆向工作流与评估</TooltipContent>
+                          </Tooltip>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              </ScrollArea>
+            )}
+          </Card>
+        </section>
+
+        {/* Right Desktop Synced Lyrics Sidebar */}
+        <aside className="hidden lg:block lg:col-span-4">
+          <Card className="h-[76vh] sticky top-6 bg-card/65 border-border/70 overflow-hidden flex flex-col">
+            <LyricsPanel
+              track={currentTrack}
+              currentTime={currentTime}
+              isPlaying={isPlaying}
+              onSeek={seekTo}
+              onOpenWorkflow={openWorkflowModal}
+            />
+          </Card>
+        </aside>
+      </main>
+
+      {/* Sticky Bottom Audio Player Bar */}
+      <footer className="fixed bottom-0 inset-x-0 z-40 border-t border-border/80 bg-card/90 backdrop-blur-xl">
+        <div className="max-w-7xl mx-auto px-4 sm:px-6 py-3 flex flex-col gap-2">
+          {/* Progress Slider */}
+          <div className="flex items-center gap-3">
+            <span className="text-[11px] font-mono text-muted-foreground w-10 text-right">
+              {formatDuration(currentTime)}
+            </span>
+            <Slider
+              value={[Math.min(currentTime, duration || 1)]}
+              max={Math.max(duration, 1)}
+              step={0.5}
+              onValueChange={(val) => {
+                const next = Array.isArray(val) ? val[0] : val;
+                if (typeof next === "number") seekTo(next);
+              }}
+              className="flex-1 cursor-pointer"
+            />
+            <span className="text-[11px] font-mono text-muted-foreground w-10">
+              {formatDuration(duration)}
+            </span>
+          </div>
+
+          <div className="flex items-center justify-between gap-4">
+            {/* Track Info */}
+            <div className="flex items-center gap-3 min-w-0 flex-1">
+              <div className="size-10 rounded-lg bg-gradient-to-br from-amber-500/25 to-teal-500/20 border border-amber-500/30 flex items-center justify-center shrink-0">
+                <Disc3
+                  className={cn(
+                    "size-5 text-amber-300",
+                    isPlaying && "animate-spin"
+                  )}
+                  style={{ animationDuration: "6s" }}
+                />
+              </div>
+              <div className="min-w-0">
+                <div className="text-sm font-medium truncate">
+                  {currentTrack ? currentTrack.title : "未选择曲目"}
+                </div>
+                <div className="text-xs text-muted-foreground truncate">
+                  {currentTrack
+                    ? `${currentTrack.artist} · ${currentTrack.key}`
+                    : "点击列表播放 AI 逆向作品"}
+                </div>
+              </div>
+            </div>
+
+            {/* Playback Controls */}
+            <div className="flex items-center gap-1.5 sm:gap-2">
+              <Button
+                variant="ghost"
+                size="icon-sm"
+                onClick={() => setShuffle((s) => !s)}
+                className={cn(shuffle && "text-amber-300 bg-amber-500/15")}
+                title="随机播放"
+              >
+                <Shuffle className="size-4" />
+              </Button>
+              <Button
+                variant="ghost"
+                size="icon"
+                onClick={playPrev}
+                disabled={!currentTrack}
+                title="上一首"
+              >
+                <SkipBack className="size-4" />
+              </Button>
+              <Button
+                size="icon-lg"
+                onClick={togglePlay}
+                disabled={!currentTrack}
+                className="rounded-full bg-amber-500 text-zinc-950 hover:bg-amber-400 shadow-md shadow-amber-500/20"
+                title="播放/暂停 (Space)"
+              >
+                {isPlaying ? (
+                  <Pause className="size-5 fill-current" />
+                ) : (
+                  <Play className="size-5 fill-current ml-0.5" />
+                )}
+              </Button>
+              <Button
+                variant="ghost"
+                size="icon"
+                onClick={() => playNext(false)}
+                disabled={!currentTrack}
+                title="下一首"
+              >
+                <SkipForward className="size-4" />
+              </Button>
+              <Button
+                variant="ghost"
+                size="icon-sm"
+                onClick={cycleRepeat}
+                className={cn(
+                  repeatMode !== "off" && "text-teal-300 bg-teal-500/15"
+                )}
+                title={`循环模式: ${repeatMode}`}
+              >
+                {repeatMode === "one" ? (
+                  <Repeat1 className="size-4" />
+                ) : (
+                  <Repeat className="size-4" />
+                )}
+              </Button>
+            </div>
+
+            {/* Volume & Mobile Lyrics/Workflow Actions */}
+            <div className="flex items-center justify-end gap-2 flex-1">
+              <div className="hidden md:flex items-center gap-2 w-28">
+                <Button
+                  variant="ghost"
+                  size="icon-xs"
+                  onClick={() => setIsMuted((m) => !m)}
+                >
+                  {isMuted || volume === 0 ? (
+                    <VolumeX className="size-3.5" />
+                  ) : (
+                    <Volume2 className="size-3.5" />
+                  )}
+                </Button>
+                <Slider
+                  value={[isMuted ? 0 : Math.round(volume * 100)]}
+                  max={100}
+                  step={1}
+                  onValueChange={(val) => {
+                    const next = Array.isArray(val) ? val[0] : val;
+                    if (typeof next === "number") {
+                      setVolume(next / 100);
+                      setIsMuted(next === 0);
+                    }
+                  }}
+                />
+              </div>
+
+              {currentTrack && (
+                <Button
+                  variant="outline"
+                  size="sm"
+                  onClick={() => openWorkflowModal(currentTrack)}
+                  className="hidden sm:inline-flex border-amber-500/30 text-xs"
+                >
+                  <FileCode2 className="size-3.5 mr-1" />
+                  配方
+                </Button>
+              )}
+
+              <Sheet>
+                <SheetTrigger
+                  render={
+                    <Button variant="outline" size="sm" className="lg:hidden text-xs">
+                      <ListMusic className="size-3.5 mr-1" />
+                      歌词
+                    </Button>
+                  }
+                />
+                <SheetContent side="right" className="w-full sm:max-w-md p-0">
+                  <SheetHeader className="sr-only">
+                    <SheetTitle>同步歌词面板</SheetTitle>
+                  </SheetHeader>
+                  <LyricsPanel
+                    track={currentTrack}
+                    currentTime={currentTime}
+                    isPlaying={isPlaying}
+                    onSeek={seekTo}
+                    onOpenWorkflow={openWorkflowModal}
+                  />
+                </SheetContent>
+              </Sheet>
+            </div>
+          </div>
+        </div>
+      </footer>
+
+      <WorkflowDialog
+        track={workflowTrack}
+        open={workflowOpen}
+        onOpenChange={setWorkflowOpen}
+      />
+    </div>
+  );
+}

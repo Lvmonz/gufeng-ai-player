@@ -1,0 +1,157 @@
+"use client";
+
+import { useEffect, useMemo, useRef } from "react";
+import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
+import { ScrollArea } from "@/components/ui/scroll-area";
+import { ARCHETYPE_LABELS, formatDuration } from "@/lib/catalog";
+import type { TrackItem } from "@/types/music";
+import { cn } from "@/lib/utils";
+import { Disc3, FileCode2, Sparkles } from "lucide-react";
+
+interface LyricsPanelProps {
+  track: TrackItem | null;
+  currentTime: number;
+  isPlaying: boolean;
+  onSeek: (time: number) => void;
+  onOpenWorkflow: (track: TrackItem) => void;
+}
+
+export function LyricsPanel({
+  track,
+  currentTime,
+  isPlaying,
+  onSeek,
+  onOpenWorkflow,
+}: LyricsPanelProps) {
+  const activeLineRef = useRef<HTMLButtonElement | null>(null);
+
+  const activeIdx = useMemo(() => {
+    if (!track || track.lrc.length === 0) return -1;
+    let found = -1;
+    for (let i = 0; i < track.lrc.length; i += 1) {
+      if (track.lrc[i].time <= currentTime + 0.35) {
+        found = i;
+      } else {
+        break;
+      }
+    }
+    return found;
+  }, [track, currentTime]);
+
+  useEffect(() => {
+    activeLineRef.current?.scrollIntoView({
+      behavior: "smooth",
+      block: "center",
+    });
+  }, [activeIdx]);
+
+  if (!track) {
+    return (
+      <div className="h-full flex flex-col items-center justify-center text-center p-8 text-muted-foreground">
+        <Disc3 className="size-12 mb-3 text-amber-400/50" />
+        <p className="font-guofeng text-base text-foreground/80">
+          择一曲而听清商
+        </p>
+        <p className="text-xs mt-1.5 max-w-xs">
+          在左侧点击任意歌手与曲目即可开启播放，支持同步歌词滚动定位与逆向工作流配方查看。
+        </p>
+      </div>
+    );
+  }
+
+  return (
+    <div className="flex flex-col h-full">
+      <div className="p-4 border-b border-border/70 flex items-start justify-between gap-3">
+        <div className="min-w-0">
+          <div className="flex items-center gap-2 mb-1">
+            <Disc3
+              className={cn(
+                "size-4 text-amber-400 shrink-0",
+                isPlaying && "animate-spin"
+              )}
+              style={{ animationDuration: "7s" }}
+            />
+            <span className="text-xs text-amber-300/90 font-medium truncate">
+              {track.artist}
+            </span>
+          </div>
+          <h3 className="font-guofeng text-lg font-semibold truncate">
+            {track.title}
+          </h3>
+          <div className="flex flex-wrap items-center gap-1.5 mt-2">
+            <Badge variant="outline" className="text-[10px] font-mono">
+              {track.key}
+            </Badge>
+            <Badge variant="outline" className="text-[10px] font-mono">
+              {Math.round(track.bpm)} BPM
+            </Badge>
+            <Badge
+              variant="secondary"
+              className="text-[10px] bg-teal-500/15 text-teal-300 border-teal-500/20"
+            >
+              {ARCHETYPE_LABELS[track.archetype] ?? track.archetype}
+            </Badge>
+          </div>
+        </div>
+        <Button
+          variant="outline"
+          size="sm"
+          onClick={() => onOpenWorkflow(track)}
+          className="shrink-0 border-amber-500/30 hover:bg-amber-500/10 hover:text-amber-200"
+        >
+          <FileCode2 className="size-3.5 mr-1" />
+          配方
+        </Button>
+      </div>
+
+      <ScrollArea className="flex-1 min-h-0 px-4 py-4">
+        {track.lrc.length === 0 ? (
+          <div className="text-xs text-muted-foreground text-center py-12">
+            暂无时间轴歌词，请点击右上角「配方」查看完整分段结构歌词。
+          </div>
+        ) : (
+          <div className="space-y-1.5 pb-12">
+            {track.lrc.map((line, i) => {
+              const isActive = i === activeIdx;
+              return (
+                <button
+                  key={`${line.time}-${i}`}
+                  ref={isActive ? activeLineRef : null}
+                  type="button"
+                  onClick={() => onSeek(line.time)}
+                  className={cn(
+                    "w-full text-left px-3 py-1.5 rounded-lg transition-all flex items-baseline gap-2.5 group",
+                    isActive
+                      ? "bg-amber-500/15 text-amber-200 font-medium shadow-xs"
+                      : "text-muted-foreground hover:text-foreground hover:bg-muted/50"
+                  )}
+                >
+                  <span className="text-[10px] font-mono opacity-55 shrink-0">
+                    {formatDuration(line.time)}
+                  </span>
+                  <span
+                    className={cn(
+                      "text-sm leading-relaxed transition-transform",
+                      isActive && "font-guofeng text-[15px] text-amber-100"
+                    )}
+                  >
+                    {line.text}
+                  </span>
+                </button>
+              );
+            })}
+          </div>
+        )}
+      </ScrollArea>
+
+      <div className="px-4 py-2.5 border-t border-border/70 bg-muted/20 flex items-center justify-between text-[11px] text-muted-foreground">
+        <span className="flex items-center gap-1">
+          <Sparkles className="size-3 text-amber-400" />
+          AI 综合客观分 {track.eval.compositeObj.toFixed(2)}
+        </span>
+        <span className="font-mono">-14.0 LUFS 标准对齐</span>
+      </div>
+    </div>
+  );
+}
