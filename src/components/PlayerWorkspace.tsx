@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
@@ -30,12 +30,20 @@ import {
 import { LyricsPanel } from "@/components/LyricsPanel";
 import { WorkflowDialog } from "@/components/WorkflowDialog";
 import { ARCHETYPE_LABELS, formatDuration } from "@/lib/catalog";
+import {
+  clearFavoriteTrackIds,
+  getFavoritesServerSnapshot,
+  getFavoritesSnapshot,
+  subscribeFavorites,
+  toggleFavoriteTrackId,
+} from "@/lib/favorites";
 import { cn } from "@/lib/utils";
 import type { MusicCatalog, TrackItem } from "@/types/music";
 import {
   Cpu,
   Disc3,
   FileCode2,
+  Heart,
   ListMusic,
   Pause,
   Play,
@@ -47,6 +55,7 @@ import {
   SkipBack,
   SkipForward,
   Sparkles,
+  Trash2,
   Volume2,
   VolumeX,
 } from "lucide-react";
@@ -89,11 +98,37 @@ export function PlayerWorkspace({ catalog }: PlayerWorkspaceProps) {
 
   const [workflowTrack, setWorkflowTrack] = useState<TrackItem | null>(null);
   const [workflowOpen, setWorkflowOpen] = useState<boolean>(false);
+  const [confirmClearFavs, setConfirmClearFavs] = useState<boolean>(false);
+
+  const storedFavoriteIds = useSyncExternalStore(
+    subscribeFavorites,
+    getFavoritesSnapshot,
+    getFavoritesServerSnapshot
+  );
+
+  const catalogTrackIdSet = useMemo(
+    () => new Set(catalog.tracks.map((t) => t.id)),
+    [catalog.tracks]
+  );
+
+  const favoriteIds = useMemo(
+    () => storedFavoriteIds.filter((id) => catalogTrackIdSet.has(id)),
+    [storedFavoriteIds, catalogTrackIdSet]
+  );
+
+  const favoriteSet = useMemo(() => new Set(favoriteIds), [favoriteIds]);
+
+  const toggleFavorite = useCallback((trackId: string) => {
+    setConfirmClearFavs(false);
+    toggleFavoriteTrackId(trackId);
+  }, []);
 
   const filteredTracks = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
     const list = catalog.tracks.filter((t) => {
-      if (selectedArtist !== "ALL" && t.artistSlug !== selectedArtist) {
+      if (selectedArtist === "FAVORITES") {
+        if (!favoriteSet.has(t.id)) return false;
+      } else if (selectedArtist !== "ALL" && t.artistSlug !== selectedArtist) {
         return false;
       }
       if (archetypeFilter !== "ALL" && t.archetype !== archetypeFilter) {
@@ -121,7 +156,7 @@ export function PlayerWorkspace({ catalog }: PlayerWorkspaceProps) {
       );
     }
     return sorted;
-  }, [catalog.tracks, selectedArtist, archetypeFilter, searchQuery, sortBy]);
+  }, [catalog.tracks, selectedArtist, favoriteSet, archetypeFilter, searchQuery, sortBy]);
 
   const currentTrack = useMemo(
     () => catalog.tracks.find((t) => t.id === currentTrackId) ?? null,
@@ -227,6 +262,11 @@ export function PlayerWorkspace({ catalog }: PlayerWorkspaceProps) {
       if (e.code === "Space") {
         e.preventDefault();
         togglePlay();
+      } else if (e.code === "KeyL" && !e.metaKey && !e.ctrlKey && !e.altKey) {
+        if (currentTrackId) {
+          e.preventDefault();
+          toggleFavorite(currentTrackId);
+        }
       } else if (e.code === "ArrowRight" && e.altKey) {
         e.preventDefault();
         playNext(false);
@@ -237,7 +277,7 @@ export function PlayerWorkspace({ catalog }: PlayerWorkspaceProps) {
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [togglePlay, playNext, playPrev]);
+  }, [togglePlay, playNext, playPrev, currentTrackId, toggleFavorite]);
 
   const seekTo = useCallback((sec: number) => {
     const el = audioRef.current;
@@ -325,6 +365,26 @@ export function PlayerWorkspace({ catalog }: PlayerWorkspaceProps) {
                   {catalog.totalTracks} 首
                 </div>
               </div>
+              <Separator orientation="vertical" className="h-7" />
+              <button
+                type="button"
+                onClick={() => setSelectedArtist("FAVORITES")}
+                className="text-left group focus:outline-none"
+                title="查看我的收藏"
+              >
+                <div className="text-muted-foreground text-[10px] group-hover:text-rose-300 transition-colors">
+                  我的收藏
+                </div>
+                <div className="font-semibold text-base text-rose-300 flex items-center gap-1">
+                  <Heart
+                    className={cn(
+                      "size-3.5",
+                      favoriteIds.length > 0 && "fill-rose-400 text-rose-400"
+                    )}
+                  />
+                  {favoriteIds.length} 首
+                </div>
+              </button>
             </Card>
           </div>
         </div>
@@ -348,6 +408,32 @@ export function PlayerWorkspace({ catalog }: PlayerWorkspaceProps) {
                 )}
               >
                 全部歌手 ({catalog.totalTracks})
+              </Button>
+              <Button
+                size="sm"
+                variant={selectedArtist === "FAVORITES" ? "default" : "secondary"}
+                onClick={() => {
+                  setConfirmClearFavs(false);
+                  setSelectedArtist("FAVORITES");
+                }}
+                className={cn(
+                  "h-8 text-xs",
+                  selectedArtist === "FAVORITES"
+                    ? "bg-rose-500 text-white hover:bg-rose-400"
+                    : "bg-rose-500/10 text-rose-200 border border-rose-500/20 hover:bg-rose-500/20"
+                )}
+              >
+                <Heart
+                  className={cn(
+                    "size-3.5 mr-1",
+                    (selectedArtist === "FAVORITES" || favoriteIds.length > 0) &&
+                      "fill-current"
+                  )}
+                />
+                我的收藏
+                <span className="ml-1 opacity-85 font-mono text-[10px]">
+                  {favoriteIds.length}
+                </span>
               </Button>
               {catalog.artists.map((artist) => {
                 const active = selectedArtist === artist.slug;
@@ -429,12 +515,103 @@ export function PlayerWorkspace({ catalog }: PlayerWorkspaceProps) {
 
           {/* Track List */}
           <Card className="bg-card/60 border-border/70 overflow-hidden">
+            {selectedArtist === "FAVORITES" && favoriteIds.length > 0 && (
+              <div className="px-4 py-2.5 border-b border-border/60 bg-rose-500/5 flex flex-wrap items-center justify-between gap-2 text-xs">
+                <div className="flex items-center gap-2 text-rose-200">
+                  <Heart className="size-3.5 fill-rose-400 text-rose-400" />
+                  <span>
+                    已收藏 {favoriteIds.length} 首（本页匹配{" "}
+                    {filteredTracks.length} 首，本地自动保存）
+                  </span>
+                </div>
+                <div className="flex items-center gap-2">
+                  {filteredTracks.length > 0 && (
+                    <Button
+                      size="xs"
+                      variant="secondary"
+                      onClick={() => playTrack(filteredTracks[0])}
+                      className="bg-rose-500/20 text-rose-200 hover:bg-rose-500/30"
+                    >
+                      <Play className="size-3 mr-1 fill-current" />
+                      播放收藏
+                    </Button>
+                  )}
+                  {confirmClearFavs ? (
+                    <div className="flex items-center gap-1">
+                      <Button
+                        size="xs"
+                        variant="destructive"
+                        onClick={() => {
+                          clearFavoriteTrackIds();
+                          setConfirmClearFavs(false);
+                        }}
+                      >
+                        确认清空
+                      </Button>
+                      <Button
+                        size="xs"
+                        variant="ghost"
+                        onClick={() => setConfirmClearFavs(false)}
+                      >
+                        取消
+                      </Button>
+                    </div>
+                  ) : (
+                    <Button
+                      size="xs"
+                      variant="ghost"
+                      onClick={() => setConfirmClearFavs(true)}
+                      className="text-muted-foreground hover:text-rose-300"
+                    >
+                      <Trash2 className="size-3 mr-1" />
+                      清空收藏
+                    </Button>
+                  )}
+                </div>
+              </div>
+            )}
             {filteredTracks.length === 0 ? (
-              <div className="py-16 text-center text-muted-foreground text-sm">
-                <ListMusic className="size-10 mx-auto mb-3 opacity-40" />
-                {catalog.totalTracks === 0
-                  ? "曲库正在生成并上传线上资源，请稍候刷新。"
-                  : "未找到匹配的曲目，请调整搜索或筛选条件。"}
+              <div className="py-16 text-center text-muted-foreground text-sm px-4">
+                {selectedArtist === "FAVORITES" ? (
+                  <>
+                    <Heart className="size-10 mx-auto mb-3 text-rose-400/40" />
+                    {favoriteIds.length === 0 ? (
+                      <>
+                        <p>暂无收藏曲目，点击曲目右侧或播放栏的爱心即可加入收藏。</p>
+                        <Button
+                          variant="outline"
+                          size="sm"
+                          onClick={() => setSelectedArtist("ALL")}
+                          className="mt-4"
+                        >
+                          浏览全部曲库
+                        </Button>
+                      </>
+                    ) : (
+                      <>
+                        <p>收藏列表中未找到匹配曲目，请调整搜索或配器筛选。</p>
+                        <Button
+                          variant="outline"
+                          size="sm"
+                          onClick={() => {
+                            setSearchQuery("");
+                            setArchetypeFilter("ALL");
+                          }}
+                          className="mt-4"
+                        >
+                          重置筛选条件
+                        </Button>
+                      </>
+                    )}
+                  </>
+                ) : (
+                  <>
+                    <ListMusic className="size-10 mx-auto mb-3 opacity-40" />
+                    {catalog.totalTracks === 0
+                      ? "曲库正在生成并上传线上资源，请稍候刷新。"
+                      : "未找到匹配的曲目，请调整搜索或筛选条件。"}
+                  </>
+                )}
               </div>
             ) : (
               <ScrollArea className="h-[62vh]">
@@ -538,6 +715,39 @@ export function PlayerWorkspace({ catalog }: PlayerWorkspaceProps) {
                                 <Button
                                   variant="ghost"
                                   size="icon-sm"
+                                  onClick={() => toggleFavorite(track.id)}
+                                  aria-label={
+                                    favoriteSet.has(track.id)
+                                      ? "取消收藏"
+                                      : "加入收藏"
+                                  }
+                                  aria-pressed={favoriteSet.has(track.id)}
+                                  className={cn(
+                                    favoriteSet.has(track.id)
+                                      ? "text-rose-400 hover:text-rose-300"
+                                      : "text-muted-foreground hover:text-rose-300"
+                                  )}
+                                />
+                              }
+                            >
+                              <Heart
+                                className={cn(
+                                  "size-4",
+                                  favoriteSet.has(track.id) && "fill-current"
+                                )}
+                              />
+                            </TooltipTrigger>
+                            <TooltipContent>
+                              {favoriteSet.has(track.id) ? "取消收藏" : "收藏曲目"}
+                            </TooltipContent>
+                          </Tooltip>
+
+                          <Tooltip>
+                            <TooltipTrigger
+                              render={
+                                <Button
+                                  variant="ghost"
+                                  size="icon-sm"
                                   onClick={() => openWorkflowModal(track)}
                                   className="text-muted-foreground hover:text-amber-300"
                                 />
@@ -564,8 +774,10 @@ export function PlayerWorkspace({ catalog }: PlayerWorkspaceProps) {
               track={currentTrack}
               currentTime={currentTime}
               isPlaying={isPlaying}
+              isFavorite={currentTrack ? favoriteSet.has(currentTrack.id) : false}
               onSeek={seekTo}
               onOpenWorkflow={openWorkflowModal}
+              onToggleFavorite={toggleFavorite}
             />
           </Card>
         </aside>
@@ -606,7 +818,7 @@ export function PlayerWorkspace({ catalog }: PlayerWorkspaceProps) {
                   style={{ animationDuration: "6s" }}
                 />
               </div>
-              <div className="min-w-0">
+              <div className="min-w-0 flex-1">
                 <div className="text-sm font-medium truncate">
                   {currentTrack ? currentTrack.title : "未选择曲目"}
                 </div>
@@ -620,6 +832,35 @@ export function PlayerWorkspace({ catalog }: PlayerWorkspaceProps) {
                   )}
                 </div>
               </div>
+              {currentTrack && (
+                <Button
+                  variant="ghost"
+                  size="icon-sm"
+                  onClick={() => toggleFavorite(currentTrack.id)}
+                  aria-label={
+                    favoriteSet.has(currentTrack.id) ? "取消收藏" : "加入收藏"
+                  }
+                  aria-pressed={favoriteSet.has(currentTrack.id)}
+                  title={
+                    favoriteSet.has(currentTrack.id)
+                      ? "取消收藏 (L)"
+                      : "加入收藏 (L)"
+                  }
+                  className={cn(
+                    "shrink-0",
+                    favoriteSet.has(currentTrack.id)
+                      ? "text-rose-400 hover:text-rose-300"
+                      : "text-muted-foreground hover:text-rose-300"
+                  )}
+                >
+                  <Heart
+                    className={cn(
+                      "size-4",
+                      favoriteSet.has(currentTrack.id) && "fill-current"
+                    )}
+                  />
+                </Button>
+              )}
             </div>
 
             {/* Playback Controls */}
@@ -738,8 +979,12 @@ export function PlayerWorkspace({ catalog }: PlayerWorkspaceProps) {
                     track={currentTrack}
                     currentTime={currentTime}
                     isPlaying={isPlaying}
+                    isFavorite={
+                      currentTrack ? favoriteSet.has(currentTrack.id) : false
+                    }
                     onSeek={seekTo}
                     onOpenWorkflow={openWorkflowModal}
+                    onToggleFavorite={toggleFavorite}
                   />
                 </SheetContent>
               </Sheet>

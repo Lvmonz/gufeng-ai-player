@@ -7,22 +7,26 @@ import { ScrollArea } from "@/components/ui/scroll-area";
 import { ARCHETYPE_LABELS, formatDuration } from "@/lib/catalog";
 import type { TrackItem } from "@/types/music";
 import { cn } from "@/lib/utils";
-import { Disc3, FileCode2, Sparkles } from "lucide-react";
+import { Disc3, FileCode2, Heart, Sparkles } from "lucide-react";
 
 interface LyricsPanelProps {
   track: TrackItem | null;
   currentTime: number;
   isPlaying: boolean;
+  isFavorite?: boolean;
   onSeek: (time: number) => void;
   onOpenWorkflow: (track: TrackItem) => void;
+  onToggleFavorite?: (trackId: string) => void;
 }
 
 export function LyricsPanel({
   track,
   currentTime,
   isPlaying,
+  isFavorite = false,
   onSeek,
   onOpenWorkflow,
+  onToggleFavorite,
 }: LyricsPanelProps) {
   const activeLineRef = useRef<HTMLButtonElement | null>(null);
 
@@ -94,15 +98,34 @@ export function LyricsPanel({
             </Badge>
           </div>
         </div>
-        <Button
-          variant="outline"
-          size="sm"
-          onClick={() => onOpenWorkflow(track)}
-          className="shrink-0 border-amber-500/30 hover:bg-amber-500/10 hover:text-amber-200"
-        >
-          <FileCode2 className="size-3.5 mr-1" />
-          配方
-        </Button>
+        <div className="flex items-center gap-1.5 shrink-0">
+          {onToggleFavorite && (
+            <Button
+              variant="outline"
+              size="icon-sm"
+              onClick={() => onToggleFavorite(track.id)}
+              aria-label={isFavorite ? "取消收藏" : "加入收藏"}
+              aria-pressed={isFavorite}
+              title={isFavorite ? "取消收藏 (L)" : "加入收藏 (L)"}
+              className={cn(
+                "border-border/70 hover:bg-rose-500/10 hover:text-rose-300 hover:border-rose-500/30",
+                isFavorite &&
+                  "border-rose-500/40 bg-rose-500/15 text-rose-400 hover:text-rose-300"
+              )}
+            >
+              <Heart className={cn("size-3.5", isFavorite && "fill-current")} />
+            </Button>
+          )}
+          <Button
+            variant="outline"
+            size="sm"
+            onClick={() => onOpenWorkflow(track)}
+            className="border-amber-500/30 hover:bg-amber-500/10 hover:text-amber-200"
+          >
+            <FileCode2 className="size-3.5 mr-1" />
+            配方
+          </Button>
+        </div>
       </div>
 
       <ScrollArea className="flex-1 min-h-0 px-4 py-4">
