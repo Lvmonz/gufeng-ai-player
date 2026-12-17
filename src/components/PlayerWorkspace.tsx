@@ -303,7 +303,7 @@ export function PlayerWorkspace({ catalog }: PlayerWorkspaceProps) {
   }, [catalog.tracks]);
 
   return (
-    <div className="min-h-screen flex flex-col pb-28">
+    <div className="min-h-screen flex flex-col pb-24 lg:[@media(min-height:660px)]:h-dvh lg:[@media(min-height:660px)]:overflow-hidden lg:[@media(min-height:660px)]:pb-0">
       <audio
         ref={audioRef}
         preload="metadata"
@@ -321,69 +321,73 @@ export function PlayerWorkspace({ catalog }: PlayerWorkspaceProps) {
         onPause={() => setIsPlaying(false)}
       />
 
-      {/* Top Editorial Banner */}
-      <header className="border-b border-border/60 bg-card/40 backdrop-blur-md">
-        <div className="max-w-7xl mx-auto px-4 sm:px-6 py-6 flex flex-col md:flex-row md:items-end justify-between gap-4">
-          <div>
-            <div className="flex flex-wrap items-center gap-2 mb-2">
-              <Badge className="bg-amber-500/15 text-amber-300 border-amber-500/30 hover:bg-amber-500/20">
-                <Sparkles className="size-3 mr-1" />
-                guofeng-song-craft Pure 0→1
-              </Badge>
-              <Badge
-                variant="outline"
-                className="border-teal-500/30 text-teal-300 text-[11px]"
-              >
-                <ShieldCheck className="size-3 mr-1" />
-                Doctrine Zero · 零原曲音频注入
-              </Badge>
-              <Badge variant="outline" className="text-[11px] font-mono">
-                -14.0 LUFS / 320kbps MP3
-              </Badge>
-            </div>
-            <h1 className="font-guofeng text-2xl sm:text-3xl font-bold tracking-tight bg-gradient-to-r from-amber-100 via-amber-200 to-teal-200 bg-clip-text text-transparent">
+      {/* Compact Top Editorial Bar */}
+      <header className="shrink-0 border-b border-border/60 bg-card/50 backdrop-blur-md">
+        <div className="max-w-7xl mx-auto px-4 sm:px-6 py-2.5 sm:py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
+          <div className="min-w-0 flex items-center gap-3">
+            <h1 className="font-guofeng text-lg sm:text-xl font-bold tracking-tight bg-gradient-to-r from-amber-100 via-amber-200 to-teal-200 bg-clip-text text-transparent truncate">
               清徽雅韵 · 十二位古风女歌手 AI 逆向原创典藏馆
             </h1>
-            <p className="text-xs sm:text-sm text-muted-foreground mt-1.5 max-w-2xl">
-              基于网易云无损音轨声学拆解（调式 / BPM / 鼓伴弧线 /
-              气口分句）逆向编译 RunningHub Suno-V6-Wild 工作流并经三关门禁优选。
-            </p>
+            <div className="hidden xl:flex items-center gap-1.5 shrink-0">
+              <Tooltip>
+                <TooltipTrigger
+                  render={
+                    <Badge className="bg-amber-500/15 text-amber-300 border-amber-500/30 text-[10px] cursor-help" />
+                  }
+                >
+                  <Sparkles className="size-3 mr-1" />
+                  Pure 0→1
+                </TooltipTrigger>
+                <TooltipContent className="max-w-xs">
+                  基于网易云无损声学拆解（调式 / BPM / 鼓伴弧线 / 气口分句）逆向编译工作流并经三关门禁优选。
+                </TooltipContent>
+              </Tooltip>
+              <Badge
+                variant="outline"
+                className="border-teal-500/30 text-teal-300 text-[10px]"
+              >
+                <ShieldCheck className="size-3 mr-1" />
+                零原曲音频注入
+              </Badge>
+              <Badge variant="outline" className="text-[10px] font-mono">
+                320k MP3
+              </Badge>
+            </div>
           </div>
 
-          <div className="flex items-center gap-3 text-xs shrink-0">
-            <Card className="px-3.5 py-2 bg-background/60 border-border/70 flex flex-row items-center gap-4">
-              <div>
-                <div className="text-muted-foreground text-[10px]">收录歌手</div>
-                <div className="font-semibold text-base text-amber-300">
-                  {catalog.artists.length} 位
-                </div>
+          <div className="flex items-center gap-2 text-xs shrink-0">
+            <Card className="px-3 py-1.5 bg-background/60 border-border/70 flex flex-row items-center gap-3">
+              <div className="flex items-baseline gap-1">
+                <span className="text-muted-foreground text-[10px]">歌手</span>
+                <span className="font-semibold text-sm text-amber-300">
+                  {catalog.artists.length}
+                </span>
               </div>
-              <Separator orientation="vertical" className="h-7" />
-              <div>
-                <div className="text-muted-foreground text-[10px]">独唱原创曲目</div>
-                <div className="font-semibold text-base text-teal-300">
-                  {catalog.totalTracks} 首
-                </div>
+              <Separator orientation="vertical" className="h-4" />
+              <div className="flex items-baseline gap-1">
+                <span className="text-muted-foreground text-[10px]">曲目</span>
+                <span className="font-semibold text-sm text-teal-300">
+                  {catalog.totalTracks}
+                </span>
               </div>
-              <Separator orientation="vertical" className="h-7" />
+              <Separator orientation="vertical" className="h-4" />
               <button
                 type="button"
                 onClick={() => setSelectedArtist("FAVORITES")}
-                className="text-left group focus:outline-none"
+                className="flex items-center gap-1 group focus:outline-none"
                 title="查看我的收藏"
               >
-                <div className="text-muted-foreground text-[10px] group-hover:text-rose-300 transition-colors">
-                  我的收藏
-                </div>
-                <div className="font-semibold text-base text-rose-300 flex items-center gap-1">
-                  <Heart
-                    className={cn(
-                      "size-3.5",
-                      favoriteIds.length > 0 && "fill-rose-400 text-rose-400"
-                    )}
-                  />
-                  {favoriteIds.length} 首
-                </div>
+                <Heart
+                  className={cn(
+                    "size-3.5",
+                    favoriteIds.length > 0
+                      ? "fill-rose-400 text-rose-400"
+                      : "text-rose-300"
+                  )}
+                />
+                <span className="font-semibold text-sm text-rose-300">
+                  {favoriteIds.length}
+                </span>
               </button>
             </Card>
           </div>
@@ -391,9 +395,9 @@ export function PlayerWorkspace({ catalog }: PlayerWorkspaceProps) {
       </header>
 
       {/* Main Content */}
-      <main className="flex-1 max-w-7xl w-full mx-auto px-4 sm:px-6 py-6 grid grid-cols-1 lg:grid-cols-12 gap-6">
+      <main className="flex-1 max-w-7xl w-full mx-auto px-4 sm:px-6 py-4 grid grid-cols-1 lg:grid-cols-12 gap-4 lg:[@media(min-height:660px)]:min-h-0">
         {/* Left Library Column */}
-        <section className="lg:col-span-8 flex flex-col gap-4 min-w-0">
+        <section className="lg:col-span-8 flex flex-col gap-3 min-w-0 lg:[@media(min-height:660px)]:min-h-0">
           {/* Artist Selector Pills */}
           <Card className="p-3 bg-card/60 border-border/70">
             <div className="flex flex-wrap gap-1.5">
@@ -514,7 +518,7 @@ export function PlayerWorkspace({ catalog }: PlayerWorkspaceProps) {
           </div>
 
           {/* Track List */}
-          <Card className="bg-card/60 border-border/70 overflow-hidden">
+          <Card className="bg-card/60 border-border/70 overflow-hidden py-0 gap-0 flex flex-col lg:[@media(min-height:660px)]:flex-1 lg:[@media(min-height:660px)]:min-h-0">
             {selectedArtist === "FAVORITES" && favoriteIds.length > 0 && (
               <div className="px-4 py-2.5 border-b border-border/60 bg-rose-500/5 flex flex-wrap items-center justify-between gap-2 text-xs">
                 <div className="flex items-center gap-2 text-rose-200">
@@ -614,7 +618,7 @@ export function PlayerWorkspace({ catalog }: PlayerWorkspaceProps) {
                 )}
               </div>
             ) : (
-              <ScrollArea className="h-[62vh]">
+              <ScrollArea className="h-[62vh] lg:[@media(min-height:660px)]:h-auto lg:[@media(min-height:660px)]:min-h-0 lg:[@media(min-height:660px)]:flex-1">
                 <div className="divide-y divide-border/50">
                   {filteredTracks.map((track, idx) => {
                     const isCurrent = track.id === currentTrackId;
@@ -768,8 +772,8 @@ export function PlayerWorkspace({ catalog }: PlayerWorkspaceProps) {
         </section>
 
         {/* Right Desktop Synced Lyrics Sidebar */}
-        <aside className="hidden lg:block lg:col-span-4">
-          <Card className="h-[76vh] sticky top-6 bg-card/65 border-border/70 overflow-hidden flex flex-col">
+        <aside className="hidden lg:block lg:col-span-4 lg:[@media(min-height:660px)]:min-h-0">
+          <Card className="h-[72vh] sticky top-4 lg:[@media(min-height:660px)]:static lg:[@media(min-height:660px)]:h-full py-0 gap-0 bg-card/65 border-border/70 overflow-hidden flex flex-col">
             <LyricsPanel
               track={currentTrack}
               currentTime={currentTime}
@@ -783,8 +787,8 @@ export function PlayerWorkspace({ catalog }: PlayerWorkspaceProps) {
         </aside>
       </main>
 
-      {/* Sticky Bottom Audio Player Bar */}
-      <footer className="fixed bottom-0 inset-x-0 z-40 border-t border-border/80 bg-card/90 backdrop-blur-xl">
+      {/* Bottom Audio Player Bar */}
+      <footer className="fixed bottom-0 inset-x-0 z-40 shrink-0 border-t border-border/80 bg-card/90 backdrop-blur-xl lg:[@media(min-height:660px)]:static">
         <div className="max-w-7xl mx-auto px-4 sm:px-6 py-3 flex flex-col gap-2">
           {/* Progress Slider */}
           <div className="flex items-center gap-3">

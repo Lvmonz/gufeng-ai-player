@@ -28,7 +28,9 @@ export function LyricsPanel({
   onOpenWorkflow,
   onToggleFavorite,
 }: LyricsPanelProps) {
+  const viewportRef = useRef<HTMLDivElement | null>(null);
   const activeLineRef = useRef<HTMLButtonElement | null>(null);
+  const manualPauseUntilRef = useRef<number>(0);
 
   const activeIdx = useMemo(() => {
     if (!track || track.lrc.length === 0) return -1;
@@ -44,11 +46,35 @@ export function LyricsPanel({
   }, [track, currentTime]);
 
   useEffect(() => {
-    activeLineRef.current?.scrollIntoView({
+    manualPauseUntilRef.current = 0;
+    const container = viewportRef.current;
+    if (container) {
+      container.scrollTo({ top: 0, behavior: "auto" });
+    }
+  }, [track?.id]);
+
+  useEffect(() => {
+    if (activeIdx < 0) return;
+    if (Date.now() < manualPauseUntilRef.current) return;
+    const container = viewportRef.current;
+    const el = activeLineRef.current;
+    if (!container || !el) return;
+    const cRect = container.getBoundingClientRect();
+    const eRect = el.getBoundingClientRect();
+    if (cRect.height <= 0) return;
+    const targetTop =
+      container.scrollTop +
+      (eRect.top - cRect.top) -
+      (cRect.height - eRect.height) / 2;
+    container.scrollTo({
+      top: Math.max(0, targetTop),
       behavior: "smooth",
-      block: "center",
     });
   }, [activeIdx]);
+
+  const pauseAutoScroll = () => {
+    manualPauseUntilRef.current = Date.now() + 4500;
+  };
 
   if (!track) {
     return (
@@ -128,13 +154,24 @@ export function LyricsPanel({
         </div>
       </div>
 
-      <ScrollArea className="flex-1 min-h-0 px-4 py-4">
+      <ScrollArea
+        className="flex-1 min-h-0 px-4 py-4"
+        viewportRef={viewportRef}
+        onViewportWheel={pauseAutoScroll}
+        onViewportTouchStart={pauseAutoScroll}
+        onViewportPointerDown={pauseAutoScroll}
+      >
         {track.lrc.length === 0 ? (
           <div className="text-xs text-muted-foreground text-center py-12">
             暂无时间轴歌词，请点击右上角「配方」查看完整分段结构歌词。
           </div>
         ) : (
           <div className="space-y-1.5 pb-12">
+            {activeIdx === -1 && track.lrc[0] && currentTime < track.lrc[0].time && (
+              <div className="text-[11px] text-amber-300/80 bg-amber-500/10 border border-amber-500/20 rounded-lg px-3 py-1.5 mb-2">
+                前奏演奏中 · 首句将在 {formatDuration(track.lrc[0].time)} 进入
+              </div>
+            )}
             {track.lrc.map((line, i) => {
               const isActive = i === activeIdx;
               return (

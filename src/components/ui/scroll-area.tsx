@@ -7,8 +7,17 @@ import { cn } from "cn"
 function ScrollArea({
   className,
   children,
+  viewportRef,
+  onViewportWheel,
+  onViewportTouchStart,
+  onViewportPointerDown,
   ...props
-}: ScrollAreaPrimitive.Root.Props) {
+}: ScrollAreaPrimitive.Root.Props & {
+  viewportRef?: React.Ref<HTMLDivElement>
+  onViewportWheel?: React.WheelEventHandler<HTMLDivElement>
+  onViewportTouchStart?: React.TouchEventHandler<HTMLDivElement>
+  onViewportPointerDown?: React.PointerEventHandler<HTMLDivElement>
+}) {
   return (
     <ScrollAreaPrimitive.Root
       data-slot="scroll-area"
@@ -16,6 +25,10 @@ function ScrollArea({
       {...props}
     >
       <ScrollAreaPrimitive.Viewport
+        ref={viewportRef}
+        onWheel={onViewportWheel}
+        onTouchStart={onViewportTouchStart}
+        onPointerDown={onViewportPointerDown}
         data-slot="scroll-area-viewport"
         className="size-full rounded-[inherit] transition-[color,box-shadow] outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50 focus-visible:outline-1"
       >
