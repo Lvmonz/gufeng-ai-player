@@ -4,23 +4,18 @@ import { headers } from "next/headers";
 import { getDb } from "@/db";
 import { userFavorite } from "@/db/schema";
 import { getAuth } from "@/lib/auth";
-import { getCatalog } from "@/lib/catalog";
+import { getVisibleTrackIdSetForUser } from "@/lib/server-catalog";
 
-let validTrackIdSet: Set<string> | null = null;
-function getValidTrackIds(): Set<string> {
-  if (!validTrackIdSet) {
-    validTrackIdSet = new Set(getCatalog().tracks.map((t) => t.id));
-  }
-  return validTrackIdSet;
-}
-
-async function listUserFavoriteIds(userId: string): Promise<string[]> {
+async function listUserFavoriteIds(
+  userId: string,
+  visibleIds: Set<string>
+): Promise<string[]> {
   const rows = await getDb()
     .select({ trackId: userFavorite.trackId })
     .from(userFavorite)
     .where(eq(userFavorite.userId, userId))
     .orderBy(desc(userFavorite.createdAt));
-  return rows.map((r) => r.trackId);
+  return rows.map((r) => r.trackId).filter((id) => visibleIds.has(id));
 }
 
 export async function GET() {
@@ -30,7 +25,10 @@ export async function GET() {
   if (!session) {
     return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
   }
-  const trackIds = await listUserFavoriteIds(session.user.id);
+  const visibleIds = getVisibleTrackIdSetForUser(
+    session.user as { username?: string | null }
+  );
+  const trackIds = await listUserFavoriteIds(session.user.id, visibleIds);
   return NextResponse.json({ trackIds });
 }
 
@@ -57,7 +55,9 @@ export async function POST(req: NextRequest) {
 
   const db = getDb();
   const userId = session.user.id;
-  const validIds = getValidTrackIds();
+  const validIds = getVisibleTrackIdSetForUser(
+    session.user as { username?: string | null }
+  );
   const action = body.action ?? "toggle";
 
   if (action === "clear") {
@@ -81,7 +81,7 @@ export async function POST(req: NextRequest) {
         .values(incoming.map((trackId) => ({ userId, trackId })))
         .onConflictDoNothing();
     }
-    const trackIds = await listUserFavoriteIds(userId);
+    const trackIds = await listUserFavoriteIds(userId, validIds);
     return NextResponse.json({ trackIds });
   }
 
@@ -111,6 +111,6 @@ export async function POST(req: NextRequest) {
       .onConflictDoNothing();
   }
 
-  const trackIds = await listUserFavoriteIds(userId);
+  const trackIds = await listUserFavoriteIds(userId, validIds);
   return NextResponse.json({ trackIds });
 }

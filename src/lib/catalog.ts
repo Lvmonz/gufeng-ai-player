@@ -1,5 +1,7 @@
-import catalogData from "@/data/catalog.json";
 import type { MusicCatalog } from "@/types/music";
+
+export const PUBLIC_ARTIST_SLUG = "13_lanhuagang";
+export const CATALOG_OWNER_USERNAME = "jackchi";
 
 export const ARCHETYPE_LABELS: Record<string, string> = {
   drumless_chamber_gufeng: "留白清雅 · 室内乐无鼓",
@@ -9,6 +11,31 @@ export const ARCHETYPE_LABELS: Record<string, string> = {
   theatrical_opera_gufeng: "戏韵流芳 · 昆越戏腔",
   zen_chinese_folk: "禅意山水 · 清幽民乐",
 };
+
+export function isCatalogOwnerUser(
+  user: { username?: string | null } | null | undefined
+): boolean {
+  return (user?.username?.trim().toLowerCase() ?? "") === CATALOG_OWNER_USERNAME;
+}
+
+export function filterPublicCatalog(catalog: MusicCatalog): MusicCatalog {
+  const tracks = catalog.tracks.filter(
+    (track) => track.artistSlug === PUBLIC_ARTIST_SLUG
+  );
+  const artists = catalog.artists
+    .filter((artist) => artist.slug === PUBLIC_ARTIST_SLUG)
+    .map((artist) => ({
+      ...artist,
+      trackCount: tracks.length,
+    }));
+
+  return {
+    generatedAt: catalog.generatedAt,
+    totalTracks: tracks.length,
+    artists,
+    tracks,
+  };
+}
 
 export function getArchetypeDisplay(
   archetype: string,
@@ -29,8 +56,4 @@ export function formatDuration(seconds: number): string {
   const m = Math.floor(seconds / 60);
   const s = Math.floor(seconds % 60);
   return `${String(m).padStart(2, "0")}:${String(s).padStart(2, "0")}`;
-}
-
-export function getCatalog(): MusicCatalog {
-  return catalogData as MusicCatalog;
 }

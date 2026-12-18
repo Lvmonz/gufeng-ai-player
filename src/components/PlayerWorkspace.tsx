@@ -31,7 +31,13 @@ import { AccountDialog } from "@/components/AccountDialog";
 import { AuthDialog } from "@/components/AuthDialog";
 import { LyricsPanel } from "@/components/LyricsPanel";
 import { authClient } from "@/lib/auth-client";
-import { formatDuration, getArchetypeDisplay } from "@/lib/catalog";
+import {
+  PUBLIC_ARTIST_SLUG,
+  filterPublicCatalog,
+  formatDuration,
+  getArchetypeDisplay,
+  isCatalogOwnerUser,
+} from "@/lib/catalog";
 import {
   clearFavoriteTrackIds,
   getFavoritesServerSnapshot,
@@ -76,11 +82,29 @@ const SORT_LABELS: Record<SortBy, string> = {
 };
 
 interface PlayerWorkspaceProps {
-  catalog: MusicCatalog;
+  initialCatalog: MusicCatalog;
 }
 
-export function PlayerWorkspace({ catalog }: PlayerWorkspaceProps) {
+export function PlayerWorkspace({ initialCatalog }: PlayerWorkspaceProps) {
   const audioRef = useRef<HTMLAudioElement | null>(null);
+
+  const { data: session, isPending: isSessionPending } = authClient.useSession();
+  const isOwner = isCatalogOwnerUser(
+    session?.user as { username?: string | null } | undefined
+  );
+
+  const [loadedCatalog, setLoadedCatalog] = useState<MusicCatalog>(initialCatalog);
+  const [prevInitialCatalog, setPrevInitialCatalog] =
+    useState<MusicCatalog>(initialCatalog);
+  if (initialCatalog !== prevInitialCatalog) {
+    setPrevInitialCatalog(initialCatalog);
+    setLoadedCatalog(initialCatalog);
+  }
+
+  const catalog = useMemo(
+    () => (isOwner ? loadedCatalog : filterPublicCatalog(loadedCatalog)),
+    [isOwner, loadedCatalog]
+  );
 
   const [selectedArtist, setSelectedArtist] = useState<string>("ALL");
   const [searchQuery, setSearchQuery] = useState<string>("");
@@ -88,12 +112,12 @@ export function PlayerWorkspace({ catalog }: PlayerWorkspaceProps) {
   const [sortBy, setSortBy] = useState<SortBy>("index");
 
   const [currentTrackId, setCurrentTrackId] = useState<string | null>(
-    catalog.tracks[0]?.id ?? null
+    initialCatalog.tracks[0]?.id ?? null
   );
   const [isPlaying, setIsPlaying] = useState<boolean>(false);
   const [currentTime, setCurrentTime] = useState<number>(0);
   const [duration, setDuration] = useState<number>(
-    catalog.tracks[0]?.durationSec ?? 0
+    initialCatalog.tracks[0]?.durationSec ?? 0
   );
   const [audioError, setAudioError] = useState<string | null>(null);
   const [volume, setVolume] = useState<number>(0.85);
@@ -106,6 +130,8 @@ export function PlayerWorkspace({ catalog }: PlayerWorkspaceProps) {
   const pendingSharedAutoplayRef = useRef<boolean>(false);
   const sharedInitHandledRef = useRef<boolean>(false);
   const shareTimerRef = useRef<number | null>(null);
+  const prevIsOwnerRef = useRef<boolean | null>(null);
+  const suppressNextAutoplayRef = useRef<boolean>(false);
   const [copiedTrackId, setCopiedTrackId] = useState<string | null>(null);
   const [shareToast, setShareToast] = useState<string | null>(null);
   const [sharedBanner, setSharedBanner] = useState<
@@ -118,8 +144,6 @@ export function PlayerWorkspace({ catalog }: PlayerWorkspaceProps) {
     "login" | "register" | "forgot"
   >("login");
   const [accountDialogOpen, setAccountDialogOpen] = useState<boolean>(false);
-
-  const { data: session, isPending: isSessionPending } = authClient.useSession();
   const [cloudFavoriteMap, setCloudFavoriteMap] = useState<
     Record<string, string[]>
   >({});
@@ -270,15 +294,37 @@ export function PlayerWorkspace({ catalog }: PlayerWorkspaceProps) {
     []
   );
 
+  const effectiveSelectedArtist = useMemo(() => {
+    if (selectedArtist === "ALL" || selectedArtist === "FAVORITES") {
+      return selectedArtist;
+    }
+    return catalog.artists.some((a) => a.slug === selectedArtist)
+      ? selectedArtist
+      : "ALL";
+  }, [selectedArtist, catalog.artists]);
+
+  const effectiveArchetypeFilter = useMemo(() => {
+    if (archetypeFilter === "ALL") return "ALL";
+    return catalog.tracks.some((t) => t.archetype === archetypeFilter)
+      ? archetypeFilter
+      : "ALL";
+  }, [archetypeFilter, catalog.tracks]);
+
   const filteredTracks = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
     const list = catalog.tracks.filter((t) => {
-      if (selectedArtist === "FAVORITES") {
+      if (effectiveSelectedArtist === "FAVORITES") {
         if (!favoriteSet.has(t.id)) return false;
-      } else if (selectedArtist !== "ALL" && t.artistSlug !== selectedArtist) {
+      } else if (
+        effectiveSelectedArtist !== "ALL" &&
+        t.artistSlug !== effectiveSelectedArtist
+      ) {
         return false;
       }
-      if (archetypeFilter !== "ALL" && t.archetype !== archetypeFilter) {
+      if (
+        effectiveArchetypeFilter !== "ALL" &&
+        t.archetype !== effectiveArchetypeFilter
+      ) {
         return false;
       }
       if (q) {
@@ -303,10 +349,20 @@ export function PlayerWorkspace({ catalog }: PlayerWorkspaceProps) {
       );
     }
     return sorted;
-  }, [catalog.tracks, selectedArtist, favoriteSet, archetypeFilter, searchQuery, sortBy]);
+  }, [
+    catalog.tracks,
+    effectiveSelectedArtist,
+    favoriteSet,
+    effectiveArchetypeFilter,
+    searchQuery,
+    sortBy,
+  ]);
 
   const currentTrack = useMemo(
-    () => catalog.tracks.find((t) => t.id === currentTrackId) ?? null,
+    () =>
+      catalog.tracks.find((t) => t.id === currentTrackId) ??
+      catalog.tracks[0] ??
+      null,
     [catalog.tracks, currentTrackId]
   );
 
@@ -498,13 +554,91 @@ export function PlayerWorkspace({ catalog }: PlayerWorkspaceProps) {
   }, [currentTrack, isPlaying]);
 
   useEffect(() => {
+    if (isSessionPending) return;
+    const wasOwner = prevIsOwnerRef.current;
+    prevIsOwnerRef.current = isOwner;
+
+    if (!isOwner) {
+      const hasPrivateInState = loadedCatalog.tracks.some(
+        (t) => t.artistSlug !== PUBLIC_ARTIST_SLUG
+      );
+      if (wasOwner || hasPrivateInState) {
+        suppressNextAutoplayRef.current = true;
+        if (audioRef.current) {
+          audioRef.current.pause();
+        }
+        const raf = window.requestAnimationFrame(() => {
+          setLoadedCatalog((prev) => filterPublicCatalog(prev));
+          setSelectedArtist((prev) =>
+            prev === "ALL" || prev === "FAVORITES" ? prev : "ALL"
+          );
+          setArchetypeFilter("ALL");
+          setIsPlaying(false);
+          setCurrentTime(0);
+          setSharedBanner((prev) => {
+            if (
+              prev?.status === "matched" &&
+              prev.track.artistSlug !== PUBLIC_ARTIST_SLUG
+            ) {
+              return null;
+            }
+            return prev;
+          });
+        });
+        return () => window.cancelAnimationFrame(raf);
+      }
+      return;
+    }
+
+    if (loadedCatalog.artists.length > 1) return;
+    let cancelled = false;
+    fetch("/api/catalog", { cache: "no-store" })
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data: MusicCatalog | null) => {
+        if (cancelled || !data || !Array.isArray(data.tracks)) return;
+        setLoadedCatalog(data);
+        const sharedId =
+          typeof window !== "undefined"
+            ? new URLSearchParams(window.location.search).get("track")?.trim()
+            : null;
+        if (sharedId) {
+          const matched = data.tracks.find((t) => t.id === sharedId);
+          if (matched) {
+            pendingSharedAutoplayRef.current = true;
+            setSelectedArtist("ALL");
+            setArchetypeFilter("ALL");
+            setSearchQuery("");
+            setCurrentTrackId(matched.id);
+            setCurrentTime(0);
+            setDuration(matched.durationSec || 0);
+            setAudioError(null);
+            setSharedBanner({
+              status: "matched",
+              track: matched,
+              autoplayBlocked: false,
+            });
+          }
+        }
+      })
+      .catch(() => {
+        // Keep available public catalog active if request fails
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [isOwner, isSessionPending, loadedCatalog]);
+
+  useEffect(() => {
     const el = audioRef.current;
     if (!el || !currentTrack?.audioUrl) return;
     el.src = currentTrack.audioUrl;
     el.load();
+    const shouldSuppress = suppressNextAutoplayRef.current;
+    suppressNextAutoplayRef.current = false;
     const shouldAutoPlayShared = pendingSharedAutoplayRef.current;
     pendingSharedAutoplayRef.current = false;
-    if (isPlaying || shouldAutoPlayShared) {
+    if (!shouldSuppress && (isPlaying || shouldAutoPlayShared)) {
       void el
         .play()
         .then(() => {
@@ -621,7 +755,7 @@ export function PlayerWorkspace({ catalog }: PlayerWorkspaceProps) {
         <div className="max-w-7xl mx-auto px-4 sm:px-6 py-2.5 sm:py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
           <div className="min-w-0 flex items-center gap-3">
             <h1 className="font-guofeng text-lg sm:text-xl font-bold tracking-tight bg-gradient-to-r from-amber-100 via-amber-200 to-teal-200 bg-clip-text text-transparent truncate">
-              清徽雅韵 · 古风女声原创音乐典藏馆
+              清徽雅韵 · 原创音乐典藏馆
             </h1>
             <div className="hidden xl:flex items-center gap-1.5 shrink-0">
               <Badge variant="outline" className="text-[10px] font-mono border-amber-500/30 text-amber-200/90">
@@ -796,7 +930,7 @@ export function PlayerWorkspace({ catalog }: PlayerWorkspaceProps) {
                 <>
                   <div className="text-xs text-muted-foreground">
                     未找到编号为 <span className="font-mono text-foreground">{sharedBanner.trackId}</span>{" "}
-                    的分享曲目，已为您展示完整曲库。
+                    的分享曲目或该曲目暂无访问权限，已为您展示当前可见曲库。
                   </div>
                   <Button
                     variant="ghost"
@@ -815,11 +949,11 @@ export function PlayerWorkspace({ catalog }: PlayerWorkspaceProps) {
             <div className="flex flex-wrap gap-1.5">
               <Button
                 size="sm"
-                variant={selectedArtist === "ALL" ? "default" : "ghost"}
+                variant={effectiveSelectedArtist === "ALL" ? "default" : "ghost"}
                 onClick={() => setSelectedArtist("ALL")}
                 className={cn(
                   "h-8 text-xs",
-                  selectedArtist === "ALL" &&
+                  effectiveSelectedArtist === "ALL" &&
                     "bg-amber-500 text-zinc-950 hover:bg-amber-400"
                 )}
               >
@@ -827,14 +961,16 @@ export function PlayerWorkspace({ catalog }: PlayerWorkspaceProps) {
               </Button>
               <Button
                 size="sm"
-                variant={selectedArtist === "FAVORITES" ? "default" : "secondary"}
+                variant={
+                  effectiveSelectedArtist === "FAVORITES" ? "default" : "secondary"
+                }
                 onClick={() => {
                   setConfirmClearFavs(false);
                   setSelectedArtist("FAVORITES");
                 }}
                 className={cn(
                   "h-8 text-xs",
-                  selectedArtist === "FAVORITES"
+                  effectiveSelectedArtist === "FAVORITES"
                     ? "bg-rose-500 text-white hover:bg-rose-400"
                     : "bg-rose-500/10 text-rose-200 border border-rose-500/20 hover:bg-rose-500/20"
                 )}
@@ -842,7 +978,8 @@ export function PlayerWorkspace({ catalog }: PlayerWorkspaceProps) {
                 <Heart
                   className={cn(
                     "size-3.5 mr-1",
-                    (selectedArtist === "FAVORITES" || favoriteIds.length > 0) &&
+                    (effectiveSelectedArtist === "FAVORITES" ||
+                      favoriteIds.length > 0) &&
                       "fill-current"
                   )}
                 />
@@ -852,7 +989,7 @@ export function PlayerWorkspace({ catalog }: PlayerWorkspaceProps) {
                 </span>
               </Button>
               {catalog.artists.map((artist) => {
-                const active = selectedArtist === artist.slug;
+                const active = effectiveSelectedArtist === artist.slug;
                 return (
                   <Button
                     key={artist.slug}
@@ -888,7 +1025,7 @@ export function PlayerWorkspace({ catalog }: PlayerWorkspaceProps) {
               />
             </div>
             <Select
-              value={archetypeFilter}
+              value={effectiveArchetypeFilter}
               onValueChange={(v) => setArchetypeFilter(v ?? "ALL")}
             >
               <SelectTrigger className="w-full sm:w-52 bg-card/60 border-border/70">
@@ -933,7 +1070,7 @@ export function PlayerWorkspace({ catalog }: PlayerWorkspaceProps) {
 
           {/* Track List */}
           <Card className="bg-card/60 border-border/70 overflow-hidden py-0 gap-0 flex flex-col lg:[@media(min-height:660px)]:flex-1 lg:[@media(min-height:660px)]:min-h-0">
-            {selectedArtist === "FAVORITES" && favoriteIds.length > 0 && (
+            {effectiveSelectedArtist === "FAVORITES" && favoriteIds.length > 0 && (
               <div className="px-4 py-2.5 border-b border-border/60 bg-rose-500/5 flex flex-wrap items-center justify-between gap-2 text-xs">
                 <div className="flex items-center gap-2 text-rose-200">
                   <Heart className="size-3.5 fill-rose-400 text-rose-400" />
@@ -1005,7 +1142,7 @@ export function PlayerWorkspace({ catalog }: PlayerWorkspaceProps) {
             )}
             {filteredTracks.length === 0 ? (
               <div className="py-16 text-center text-muted-foreground text-sm px-4">
-                {selectedArtist === "FAVORITES" ? (
+                {effectiveSelectedArtist === "FAVORITES" ? (
                   <>
                     <Heart className="size-10 mx-auto mb-3 text-rose-400/40" />
                     {favoriteIds.length === 0 ? (
