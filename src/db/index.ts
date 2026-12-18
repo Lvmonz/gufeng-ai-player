@@ -1,20 +1,36 @@
 import { neon } from "@neondatabase/serverless";
-import { drizzle } from "drizzle-orm/neon-http";
+import { drizzle as drizzleNeon } from "drizzle-orm/neon-http";
+import { drizzle as drizzleNodePg } from "drizzle-orm/node-postgres";
+import type { PgDatabase, PgQueryResultHKT } from "drizzle-orm/pg-core";
+import { Pool } from "pg";
 import * as schema from "./schema";
 
-function createDb() {
+export type AppDb = PgDatabase<PgQueryResultHKT, typeof schema>;
+
+function isNeonUrl(url: string): boolean {
+  return url.includes("neon.tech") || url.includes("neon-http");
+}
+
+function createDb(): AppDb {
   const url = process.env.DATABASE_URL;
   if (!url) {
     throw new Error("DATABASE_URL is not configured");
   }
-  const sql = neon(url);
-  return drizzle(sql, { schema });
+  if (isNeonUrl(url)) {
+    const sql = neon(url);
+    return drizzleNeon(sql, { schema }) as unknown as AppDb;
+  }
+  const pool = new Pool({
+    connectionString: url,
+    max: 10,
+  });
+  return drizzleNodePg(pool, { schema }) as unknown as AppDb;
 }
 
-let _db: ReturnType<typeof createDb> | null = null;
+let _db: AppDb | null = null;
 
-/** Lazily instantiate Neon HTTP Drizzle client so static build never touches env vars. */
-export function getDb() {
+/** Lazily instantiate PostgreSQL (node-postgres or Neon HTTP) Drizzle client. */
+export function getDb(): AppDb {
   if (!_db) {
     _db = createDb();
   }

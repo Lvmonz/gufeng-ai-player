@@ -12,6 +12,7 @@ function createAuth() {
   const baseURL = process.env.BETTER_AUTH_URL || undefined;
   const trustedOrigins = [
     "http://localhost:3000",
+    "https://music.zhuochongai.cn",
     "https://gufeng-ai-player.vercel.app",
     "https://*.vercel.app",
     ...(baseURL ? [baseURL] : []),
