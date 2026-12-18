@@ -29,7 +29,7 @@ import {
 } from "@/components/ui/tooltip";
 import { LyricsPanel } from "@/components/LyricsPanel";
 import { WorkflowDialog } from "@/components/WorkflowDialog";
-import { ARCHETYPE_LABELS, formatDuration } from "@/lib/catalog";
+import { formatDuration, getArchetypeDisplay } from "@/lib/catalog";
 import {
   clearFavoriteTrackIds,
   getFavoritesServerSnapshot,
@@ -297,9 +297,20 @@ export function PlayerWorkspace({ catalog }: PlayerWorkspaceProps) {
     setWorkflowOpen(true);
   };
 
-  const availableArchetypes = useMemo(() => {
-    const set = new Set(catalog.tracks.map((t) => t.archetype));
-    return Array.from(set);
+  const { availableArchetypes, archetypeLabelMap } = useMemo(() => {
+    const map = new Map<string, string>();
+    for (const t of catalog.tracks) {
+      if (!map.has(t.archetype)) {
+        map.set(
+          t.archetype,
+          getArchetypeDisplay(t.archetype, t.archetypeLabel, true)
+        );
+      }
+    }
+    return {
+      availableArchetypes: Array.from(map.keys()),
+      archetypeLabelMap: map,
+    };
   }, [catalog.tracks]);
 
   return (
@@ -479,12 +490,13 @@ export function PlayerWorkspace({ catalog }: PlayerWorkspaceProps) {
               value={archetypeFilter}
               onValueChange={(v) => setArchetypeFilter(v ?? "ALL")}
             >
-              <SelectTrigger className="w-full sm:w-48 bg-card/60 border-border/70">
-                <SelectValue placeholder="全部分类流派">
+              <SelectTrigger className="w-full sm:w-52 bg-card/60 border-border/70">
+                <SelectValue placeholder="全部分类流派" className="truncate">
                   {(v: string | null) =>
                     !v || v === "ALL"
                       ? "全部配器流派"
-                      : (ARCHETYPE_LABELS[v] ?? v)
+                      : (archetypeLabelMap.get(v) ??
+                        getArchetypeDisplay(v, undefined, true))
                   }
                 </SelectValue>
               </SelectTrigger>
@@ -492,7 +504,8 @@ export function PlayerWorkspace({ catalog }: PlayerWorkspaceProps) {
                 <SelectItem value="ALL">全部配器流派</SelectItem>
                 {availableArchetypes.map((arch) => (
                   <SelectItem key={arch} value={arch}>
-                    {ARCHETYPE_LABELS[arch] ?? arch}
+                    {archetypeLabelMap.get(arch) ??
+                      getArchetypeDisplay(arch, undefined, true)}
                   </SelectItem>
                 ))}
               </SelectContent>

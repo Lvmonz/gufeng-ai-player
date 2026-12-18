@@ -4,7 +4,7 @@ import { useEffect, useMemo, useRef } from "react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { ScrollArea } from "@/components/ui/scroll-area";
-import { ARCHETYPE_LABELS, formatDuration } from "@/lib/catalog";
+import { formatDuration, getArchetypeDisplay } from "@/lib/catalog";
 import type { TrackItem } from "@/types/music";
 import { cn } from "@/lib/utils";
 import { Disc3, FileCode2, Heart, Sparkles } from "lucide-react";
@@ -118,9 +118,9 @@ export function LyricsPanel({
             </Badge>
             <Badge
               variant="secondary"
-              className="text-[10px] bg-teal-500/15 text-teal-300 border-teal-500/20"
+              className="text-[10px] bg-teal-500/15 text-teal-300 border-teal-500/20 max-w-[260px] truncate"
             >
-              {ARCHETYPE_LABELS[track.archetype] ?? track.archetype}
+              {getArchetypeDisplay(track.archetype, track.archetypeLabel, true)}
             </Badge>
           </div>
         </div>

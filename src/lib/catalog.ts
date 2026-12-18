@@ -10,6 +10,20 @@ export const ARCHETYPE_LABELS: Record<string, string> = {
   zen_chinese_folk: "禅意山水 · 清幽民乐",
 };
 
+export function getArchetypeDisplay(
+  archetype: string,
+  archetypeLabel?: string,
+  concise = false
+): string {
+  const raw = archetypeLabel?.trim();
+  if (raw) {
+    if (!concise) return raw;
+    const stripped = raw.split(/[（(]/)[0]?.trim();
+    return stripped || raw;
+  }
+  return ARCHETYPE_LABELS[archetype] ?? archetype.replace(/_/g, " ");
+}
+
 export function formatDuration(seconds: number): string {
   if (!Number.isFinite(seconds) || seconds < 0) return "00:00";
   const m = Math.floor(seconds / 60);

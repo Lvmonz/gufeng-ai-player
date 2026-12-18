@@ -11,7 +11,7 @@ import {
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { Separator } from "@/components/ui/separator";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
-import { ARCHETYPE_LABELS } from "@/lib/catalog";
+import { getArchetypeDisplay } from "@/lib/catalog";
 import type { TrackItem } from "@/types/music";
 import { Cpu, Gauge, Music2, ShieldCheck, Sparkles } from "lucide-react";
 
@@ -29,7 +29,7 @@ export function WorkflowDialog({
   if (!track) return null;
 
   const { workflow, eval: ev } = track;
-  const archetypeCn = ARCHETYPE_LABELS[track.archetype] ?? track.archetype;
+  const archetypeCn = getArchetypeDisplay(track.archetype, track.archetypeLabel);
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>

@@ -22,6 +22,7 @@ export interface EvalSummary {
   g2Obj: number;
   g3Obj: number;
   compositeObj: number;
+  minSectionScore?: number;
   rolloff95Hz: number;
   lraLu: number;
   lufsBefore: number | null;
@@ -42,6 +43,7 @@ export interface TrackItem {
   key: string;
   pentatonicRatio: number;
   archetype: string;
+  archetypeLabel?: string;
   audioUrl: string;
   lrc: LyricLine[];
   workflow: WorkflowSummary;
