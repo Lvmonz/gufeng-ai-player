@@ -7,7 +7,7 @@ import { ScrollArea } from "@/components/ui/scroll-area";
 import { formatDuration, getArchetypeDisplay } from "@/lib/catalog";
 import type { TrackItem } from "@/types/music";
 import { cn } from "@/lib/utils";
-import { Disc3, FileCode2, Heart, Sparkles } from "lucide-react";
+import { Disc3, Heart } from "lucide-react";
 
 interface LyricsPanelProps {
   track: TrackItem | null;
@@ -15,7 +15,6 @@ interface LyricsPanelProps {
   isPlaying: boolean;
   isFavorite?: boolean;
   onSeek: (time: number) => void;
-  onOpenWorkflow: (track: TrackItem) => void;
   onToggleFavorite?: (trackId: string) => void;
 }
 
@@ -25,7 +24,6 @@ export function LyricsPanel({
   isPlaying,
   isFavorite = false,
   onSeek,
-  onOpenWorkflow,
   onToggleFavorite,
 }: LyricsPanelProps) {
   const viewportRef = useRef<HTMLDivElement | null>(null);
@@ -84,7 +82,7 @@ export function LyricsPanel({
           择一曲而听清商
         </p>
         <p className="text-xs mt-1.5 max-w-xs">
-          在左侧点击任意歌手与曲目即可开启播放，支持同步歌词滚动定位与逆向工作流配方查看。
+          在左侧点击任意歌手与曲目即可开启播放，支持同步歌词滚动与点击跳转。
         </p>
       </div>
     );
@@ -142,15 +140,6 @@ export function LyricsPanel({
               <Heart className={cn("size-3.5", isFavorite && "fill-current")} />
             </Button>
           )}
-          <Button
-            variant="outline"
-            size="sm"
-            onClick={() => onOpenWorkflow(track)}
-            className="border-amber-500/30 hover:bg-amber-500/10 hover:text-amber-200"
-          >
-            <FileCode2 className="size-3.5 mr-1" />
-            配方
-          </Button>
         </div>
       </div>
 
@@ -163,7 +152,7 @@ export function LyricsPanel({
       >
         {track.lrc.length === 0 ? (
           <div className="text-xs text-muted-foreground text-center py-12">
-            暂无时间轴歌词，请点击右上角「配方」查看完整分段结构歌词。
+            本曲目暂无时间轴歌词。
           </div>
         ) : (
           <div className="space-y-1.5 pb-12">
@@ -206,11 +195,8 @@ export function LyricsPanel({
       </ScrollArea>
 
       <div className="px-4 py-2.5 border-t border-border/70 bg-muted/20 flex items-center justify-between text-[11px] text-muted-foreground">
-        <span className="flex items-center gap-1">
-          <Sparkles className="size-3 text-amber-400" />
-          AI 综合客观分 {track.eval.compositeObj.toFixed(2)}
-        </span>
-        <span className="font-mono">-14.0 LUFS 标准对齐</span>
+        <span className="truncate max-w-[60%]">专辑：{track.album}</span>
+        <span className="font-mono">320kbps MP3</span>
       </div>
     </div>
   );

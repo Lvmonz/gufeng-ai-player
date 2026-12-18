@@ -20,9 +20,9 @@ const notoSerifSC = Noto_Serif_SC({
 });
 
 export const metadata: Metadata = {
-  title: "清徽雅韵 · 十二位古风女歌手 AI 逆向重制曲库",
+  title: "清徽雅韵 · 古风女声原创音乐典藏馆",
   description:
-    "基于网易云无损声学指纹拆解、hybrid-music-craft (HMC) Pure 0->1 工作流逆向与 RunningHub Suno-V6-Wild 生成的古风原创独唱云端播放器",
+    "收录十二位古风女歌手典藏独唱作品的云端音乐播放器，支持同步歌词与个人收藏。",
 };
 
 export default function RootLayout({

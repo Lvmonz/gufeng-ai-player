@@ -27,8 +27,10 @@ import {
   TooltipContent,
   TooltipTrigger,
 } from "@/components/ui/tooltip";
+import { AccountDialog } from "@/components/AccountDialog";
+import { AuthDialog } from "@/components/AuthDialog";
 import { LyricsPanel } from "@/components/LyricsPanel";
-import { WorkflowDialog } from "@/components/WorkflowDialog";
+import { authClient } from "@/lib/auth-client";
 import { formatDuration, getArchetypeDisplay } from "@/lib/catalog";
 import {
   clearFavoriteTrackIds,
@@ -40,32 +42,31 @@ import {
 import { cn } from "@/lib/utils";
 import type { MusicCatalog, TrackItem } from "@/types/music";
 import {
-  Cpu,
+  CloudCheck,
   Disc3,
-  FileCode2,
   Heart,
   ListMusic,
+  LogIn,
   Pause,
   Play,
   Repeat,
   Repeat1,
   Search,
-  ShieldCheck,
   Shuffle,
   SkipBack,
   SkipForward,
-  Sparkles,
   Trash2,
+  UserCheck,
   Volume2,
   VolumeX,
 } from "lucide-react";
 
 type RepeatMode = "all" | "one" | "off";
-type SortBy = "index" | "score" | "bpm_asc" | "bpm_desc";
+type SortBy = "index" | "duration_desc" | "bpm_asc" | "bpm_desc";
 
 const SORT_LABELS: Record<SortBy, string> = {
   index: "默认榜单序",
-  score: "客观分最高",
+  duration_desc: "时长由长到短",
   bpm_asc: "节奏由慢到快",
   bpm_desc: "节奏由快到慢",
 };
@@ -96,9 +97,18 @@ export function PlayerWorkspace({ catalog }: PlayerWorkspaceProps) {
   const [shuffle, setShuffle] = useState<boolean>(false);
   const [repeatMode, setRepeatMode] = useState<RepeatMode>("all");
 
-  const [workflowTrack, setWorkflowTrack] = useState<TrackItem | null>(null);
-  const [workflowOpen, setWorkflowOpen] = useState<boolean>(false);
   const [confirmClearFavs, setConfirmClearFavs] = useState<boolean>(false);
+  const [authDialogOpen, setAuthDialogOpen] = useState<boolean>(false);
+  const [authDefaultTab, setAuthDefaultTab] = useState<
+    "login" | "register" | "forgot"
+  >("login");
+  const [accountDialogOpen, setAccountDialogOpen] = useState<boolean>(false);
+
+  const { data: session, isPending: isSessionPending } = authClient.useSession();
+  const [cloudFavoriteMap, setCloudFavoriteMap] = useState<
+    Record<string, string[]>
+  >({});
+  const mergedGuestForUserRef = useRef<Record<string, boolean>>({});
 
   const storedFavoriteIds = useSyncExternalStore(
     subscribeFavorites,
@@ -111,17 +121,139 @@ export function PlayerWorkspace({ catalog }: PlayerWorkspaceProps) {
     [catalog.tracks]
   );
 
+  const currentUserId = session?.user?.id ?? null;
+
+  useEffect(() => {
+    if (!currentUserId) return;
+    let cancelled = false;
+    const guestSnapshot = getFavoritesSnapshot().filter((id) =>
+      catalogTrackIdSet.has(id)
+    );
+    const shouldMergeGuest =
+      guestSnapshot.length > 0 && !mergedGuestForUserRef.current[currentUserId];
+
+    const run = async () => {
+      try {
+        const res = shouldMergeGuest
+          ? await fetch("/api/favorites", {
+              method: "POST",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({ action: "merge", trackIds: guestSnapshot }),
+            })
+          : await fetch("/api/favorites");
+        if (!res.ok) return;
+        const data = (await res.json()) as { trackIds?: string[] };
+        if (cancelled) return;
+        if (shouldMergeGuest) {
+          mergedGuestForUserRef.current[currentUserId] = true;
+          clearFavoriteTrackIds();
+        }
+        const nextIds = Array.isArray(data.trackIds) ? data.trackIds : [];
+        setCloudFavoriteMap((prev) => ({
+          ...prev,
+          [currentUserId]: nextIds,
+        }));
+      } catch {
+        // Keep UI responsive even if transient network error occurs
+      }
+    };
+
+    void run();
+    return () => {
+      cancelled = true;
+    };
+  }, [currentUserId, catalogTrackIdSet]);
+
+  const rawFavoriteIds = currentUserId
+    ? cloudFavoriteMap[currentUserId] ?? storedFavoriteIds
+    : storedFavoriteIds;
+
   const favoriteIds = useMemo(
-    () => storedFavoriteIds.filter((id) => catalogTrackIdSet.has(id)),
-    [storedFavoriteIds, catalogTrackIdSet]
+    () => rawFavoriteIds.filter((id) => catalogTrackIdSet.has(id)),
+    [rawFavoriteIds, catalogTrackIdSet]
   );
 
   const favoriteSet = useMemo(() => new Set(favoriteIds), [favoriteIds]);
 
-  const toggleFavorite = useCallback((trackId: string) => {
+  const toggleFavorite = useCallback(
+    (trackId: string) => {
+      setConfirmClearFavs(false);
+      if (!currentUserId) {
+        toggleFavoriteTrackId(trackId);
+        return;
+      }
+
+      const prevList = cloudFavoriteMap[currentUserId] ?? [];
+      const exists = prevList.includes(trackId);
+      const optimistic = exists
+        ? prevList.filter((id) => id !== trackId)
+        : [trackId, ...prevList];
+
+      setCloudFavoriteMap((prev) => ({
+        ...prev,
+        [currentUserId]: optimistic,
+      }));
+
+      void fetch("/api/favorites", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ action: "toggle", trackId }),
+      })
+        .then(async (res) => {
+          if (!res.ok) throw new Error("toggle failed");
+          const data = (await res.json()) as { trackIds?: string[] };
+          if (Array.isArray(data.trackIds)) {
+            setCloudFavoriteMap((prev) => ({
+              ...prev,
+              [currentUserId]: data.trackIds!,
+            }));
+          }
+        })
+        .catch(() => {
+          setCloudFavoriteMap((prev) => ({
+            ...prev,
+            [currentUserId]: prevList,
+          }));
+        });
+    },
+    [currentUserId, cloudFavoriteMap]
+  );
+
+  const clearAllFavorites = useCallback(() => {
     setConfirmClearFavs(false);
-    toggleFavoriteTrackId(trackId);
-  }, []);
+    if (!currentUserId) {
+      clearFavoriteTrackIds();
+      return;
+    }
+
+    const prevList = cloudFavoriteMap[currentUserId] ?? [];
+    setCloudFavoriteMap((prev) => ({
+      ...prev,
+      [currentUserId]: [],
+    }));
+    void fetch("/api/favorites", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ action: "clear" }),
+    })
+      .then((res) => {
+        if (!res.ok) throw new Error("clear failed");
+      })
+      .catch(() => {
+        setCloudFavoriteMap((prev) => ({
+          ...prev,
+          [currentUserId]: prevList,
+        }));
+      });
+  }, [currentUserId, cloudFavoriteMap]);
+
+  const openAuthModal = useCallback(
+    (defaultTab: "login" | "register" | "forgot" = "login") => {
+      setAuthDefaultTab(defaultTab);
+      setAuthDialogOpen(true);
+    },
+    []
+  );
 
   const filteredTracks = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
@@ -142,8 +274,8 @@ export function PlayerWorkspace({ catalog }: PlayerWorkspaceProps) {
     });
 
     const sorted = [...list];
-    if (sortBy === "score") {
-      sorted.sort((a, b) => b.eval.compositeObj - a.eval.compositeObj);
+    if (sortBy === "duration_desc") {
+      sorted.sort((a, b) => b.durationSec - a.durationSec);
     } else if (sortBy === "bpm_asc") {
       sorted.sort((a, b) => a.bpm - b.bpm);
     } else if (sortBy === "bpm_desc") {
@@ -292,11 +424,6 @@ export function PlayerWorkspace({ catalog }: PlayerWorkspaceProps) {
     );
   };
 
-  const openWorkflowModal = (track: TrackItem) => {
-    setWorkflowTrack(track);
-    setWorkflowOpen(true);
-  };
-
   const { availableArchetypes, archetypeLabelMap } = useMemo(() => {
     const map = new Map<string, string>();
     for (const t of catalog.tracks) {
@@ -337,30 +464,10 @@ export function PlayerWorkspace({ catalog }: PlayerWorkspaceProps) {
         <div className="max-w-7xl mx-auto px-4 sm:px-6 py-2.5 sm:py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
           <div className="min-w-0 flex items-center gap-3">
             <h1 className="font-guofeng text-lg sm:text-xl font-bold tracking-tight bg-gradient-to-r from-amber-100 via-amber-200 to-teal-200 bg-clip-text text-transparent truncate">
-              清徽雅韵 · 十二位古风女歌手 AI 逆向原创典藏馆
+              清徽雅韵 · 古风女声原创音乐典藏馆
             </h1>
             <div className="hidden xl:flex items-center gap-1.5 shrink-0">
-              <Tooltip>
-                <TooltipTrigger
-                  render={
-                    <Badge className="bg-amber-500/15 text-amber-300 border-amber-500/30 text-[10px] cursor-help" />
-                  }
-                >
-                  <Sparkles className="size-3 mr-1" />
-                  Pure 0→1
-                </TooltipTrigger>
-                <TooltipContent className="max-w-xs">
-                  基于网易云无损声学拆解（调式 / BPM / 鼓伴弧线 / 气口分句）逆向编译工作流并经三关门禁优选。
-                </TooltipContent>
-              </Tooltip>
-              <Badge
-                variant="outline"
-                className="border-teal-500/30 text-teal-300 text-[10px]"
-              >
-                <ShieldCheck className="size-3 mr-1" />
-                零原曲音频注入
-              </Badge>
-              <Badge variant="outline" className="text-[10px] font-mono">
+              <Badge variant="outline" className="text-[10px] font-mono border-amber-500/30 text-amber-200/90">
                 320k MP3
               </Badge>
             </div>
@@ -401,6 +508,35 @@ export function PlayerWorkspace({ catalog }: PlayerWorkspaceProps) {
                 </span>
               </button>
             </Card>
+
+            {session?.user ? (
+              <Button
+                variant="outline"
+                size="sm"
+                onClick={() => setAccountDialogOpen(true)}
+                className="h-8 text-xs border-teal-500/35 bg-teal-500/10 text-teal-200 hover:bg-teal-500/20"
+                title="打开个人账号中心"
+              >
+                <UserCheck className="size-3.5 mr-1.5 text-teal-300" />
+                <span className="max-w-[110px] truncate">
+                  {(session.user as { displayUsername?: string | null })
+                    .displayUsername ||
+                    (session.user as { username?: string | null }).username ||
+                    session.user.name}
+                </span>
+              </Button>
+            ) : (
+              <Button
+                variant="outline"
+                size="sm"
+                disabled={isSessionPending}
+                onClick={() => openAuthModal("login")}
+                className="h-8 text-xs border-amber-500/35 bg-amber-500/10 text-amber-200 hover:bg-amber-500/20"
+              >
+                <LogIn className="size-3.5 mr-1.5" />
+                登录 / 注册
+              </Button>
+            )}
           </div>
         </div>
       </header>
@@ -523,7 +659,7 @@ export function PlayerWorkspace({ catalog }: PlayerWorkspaceProps) {
               </SelectTrigger>
               <SelectContent>
                 <SelectItem value="index">默认榜单序</SelectItem>
-                <SelectItem value="score">客观分最高</SelectItem>
+                <SelectItem value="duration_desc">时长由长到短</SelectItem>
                 <SelectItem value="bpm_asc">节奏由慢到快</SelectItem>
                 <SelectItem value="bpm_desc">节奏由快到慢</SelectItem>
               </SelectContent>
@@ -538,8 +674,26 @@ export function PlayerWorkspace({ catalog }: PlayerWorkspaceProps) {
                   <Heart className="size-3.5 fill-rose-400 text-rose-400" />
                   <span>
                     已收藏 {favoriteIds.length} 首（本页匹配{" "}
-                    {filteredTracks.length} 首，本地自动保存）
+                    {filteredTracks.length} 首
+                    {session?.user
+                      ? "，已云端同步"
+                      : "，暂存本机浏览器"}
+                    ）
                   </span>
+                  {session?.user ? (
+                    <span className="inline-flex items-center gap-1 text-[11px] text-teal-300">
+                      <CloudCheck className="size-3" />
+                      多端同步已开启
+                    </span>
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={() => openAuthModal("login")}
+                      className="text-[11px] text-amber-300 hover:text-amber-200 underline underline-offset-2"
+                    >
+                      登录同步至云端
+                    </button>
+                  )}
                 </div>
                 <div className="flex items-center gap-2">
                   {filteredTracks.length > 0 && (
@@ -558,10 +712,7 @@ export function PlayerWorkspace({ catalog }: PlayerWorkspaceProps) {
                       <Button
                         size="xs"
                         variant="destructive"
-                        onClick={() => {
-                          clearFavoriteTrackIds();
-                          setConfirmClearFavs(false);
-                        }}
+                        onClick={clearAllFavorites}
                       >
                         确认清空
                       </Button>
@@ -678,14 +829,6 @@ export function PlayerWorkspace({ catalog }: PlayerWorkspaceProps) {
                               >
                                 {track.title}
                               </span>
-                              {track.workflow.fallbackTriggered && (
-                                <Badge
-                                  variant="outline"
-                                  className="text-[9px] h-4 px-1 border-sky-500/30 text-sky-300"
-                                >
-                                  Mureka-O2
-                                </Badge>
-                              )}
                             </div>
                             <div className="flex flex-wrap items-center gap-x-2.5 gap-y-0.5 text-[11px] text-muted-foreground mt-0.5">
                               <span className="text-foreground/80">
@@ -704,23 +847,9 @@ export function PlayerWorkspace({ catalog }: PlayerWorkspaceProps) {
                         </button>
 
                         <div className="flex items-center gap-2 shrink-0">
-                          <Tooltip>
-                            <TooltipTrigger
-                              render={
-                                <Badge
-                                  variant="secondary"
-                                  className="hidden md:inline-flex font-mono text-[10px] bg-background/70"
-                                />
-                              }
-                            >
-                              {track.eval.compositeObj.toFixed(1)}分
-                            </TooltipTrigger>
-                            <TooltipContent>
-                              G1 {track.eval.g1Obj.toFixed(1)} · G2{" "}
-                              {track.eval.g2Obj.toFixed(1)} · G3{" "}
-                              {track.eval.g3Obj.toFixed(1)}
-                            </TooltipContent>
-                          </Tooltip>
+                          <span className="hidden md:inline-flex items-center px-2 py-0.5 rounded-md bg-background/70 text-[10px] text-muted-foreground max-w-[140px] truncate">
+                            {getArchetypeDisplay(track.archetype, track.archetypeLabel, true)}
+                          </span>
 
                           <span className="text-xs font-mono text-muted-foreground w-11 text-right">
                             {formatDuration(track.durationSec)}
@@ -758,22 +887,6 @@ export function PlayerWorkspace({ catalog }: PlayerWorkspaceProps) {
                               {favoriteSet.has(track.id) ? "取消收藏" : "收藏曲目"}
                             </TooltipContent>
                           </Tooltip>
-
-                          <Tooltip>
-                            <TooltipTrigger
-                              render={
-                                <Button
-                                  variant="ghost"
-                                  size="icon-sm"
-                                  onClick={() => openWorkflowModal(track)}
-                                  className="text-muted-foreground hover:text-amber-300"
-                                />
-                              }
-                            >
-                              <Cpu className="size-4" />
-                            </TooltipTrigger>
-                            <TooltipContent>查看逆向工作流与评估</TooltipContent>
-                          </Tooltip>
                         </div>
                       </div>
                     );
@@ -793,7 +906,6 @@ export function PlayerWorkspace({ catalog }: PlayerWorkspaceProps) {
               isPlaying={isPlaying}
               isFavorite={currentTrack ? favoriteSet.has(currentTrack.id) : false}
               onSeek={seekTo}
-              onOpenWorkflow={openWorkflowModal}
               onToggleFavorite={toggleFavorite}
             />
           </Card>
@@ -845,7 +957,7 @@ export function PlayerWorkspace({ catalog }: PlayerWorkspaceProps) {
                   ) : currentTrack ? (
                     `${currentTrack.artist} · ${currentTrack.key}`
                   ) : (
-                    "点击列表播放 AI 逆向作品"
+                    "点击列表曲目即可播放"
                   )}
                 </div>
               </div>
@@ -939,7 +1051,7 @@ export function PlayerWorkspace({ catalog }: PlayerWorkspaceProps) {
               </Button>
             </div>
 
-            {/* Volume & Mobile Lyrics/Workflow Actions */}
+            {/* Volume & Mobile Lyrics Action */}
             <div className="flex items-center justify-end gap-2 flex-1">
               <div className="hidden md:flex items-center gap-2 w-28">
                 <Button
@@ -967,18 +1079,6 @@ export function PlayerWorkspace({ catalog }: PlayerWorkspaceProps) {
                 />
               </div>
 
-              {currentTrack && (
-                <Button
-                  variant="outline"
-                  size="sm"
-                  onClick={() => openWorkflowModal(currentTrack)}
-                  className="hidden sm:inline-flex border-amber-500/30 text-xs"
-                >
-                  <FileCode2 className="size-3.5 mr-1" />
-                  配方
-                </Button>
-              )}
-
               <Sheet>
                 <SheetTrigger
                   render={
@@ -1000,7 +1100,6 @@ export function PlayerWorkspace({ catalog }: PlayerWorkspaceProps) {
                       currentTrack ? favoriteSet.has(currentTrack.id) : false
                     }
                     onSeek={seekTo}
-                    onOpenWorkflow={openWorkflowModal}
                     onToggleFavorite={toggleFavorite}
                   />
                 </SheetContent>
@@ -1010,11 +1109,20 @@ export function PlayerWorkspace({ catalog }: PlayerWorkspaceProps) {
         </div>
       </footer>
 
-      <WorkflowDialog
-        track={workflowTrack}
-        open={workflowOpen}
-        onOpenChange={setWorkflowOpen}
+      <AuthDialog
+        open={authDialogOpen}
+        onOpenChange={setAuthDialogOpen}
+        defaultTab={authDefaultTab}
       />
+
+      {session?.user && (
+        <AccountDialog
+          open={accountDialogOpen}
+          onOpenChange={setAccountDialogOpen}
+          user={session.user}
+          favoriteCount={favoriteIds.length}
+        />
+      )}
     </div>
   );
 }
