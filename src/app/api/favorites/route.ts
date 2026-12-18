@@ -19,8 +19,9 @@ async function listUserFavoriteIds(
 }
 
 export async function GET() {
+  const requestHeaders = await headers();
   const session = await getAuth().api.getSession({
-    headers: await headers(),
+    headers: requestHeaders,
   });
   if (!session) {
     return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
@@ -39,8 +40,9 @@ interface FavoriteMutationBody {
 }
 
 export async function POST(req: NextRequest) {
+  const requestHeaders = await headers();
   const session = await getAuth().api.getSession({
-    headers: await headers(),
+    headers: requestHeaders,
   });
   if (!session) {
     return NextResponse.json({ error: "Unauthorized" }, { status: 401 });

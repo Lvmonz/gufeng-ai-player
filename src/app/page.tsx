@@ -5,10 +5,11 @@ import { getAuth } from "@/lib/auth";
 import { getCatalogForUser } from "@/lib/server-catalog";
 
 async function DynamicPlayerPage() {
+  const requestHeaders = await headers();
   let sessionUser: { username?: string | null } | null = null;
   try {
     const session = await getAuth().api.getSession({
-      headers: await headers(),
+      headers: requestHeaders,
     });
     sessionUser = session?.user
       ? (session.user as { username?: string | null })

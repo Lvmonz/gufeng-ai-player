@@ -4,8 +4,9 @@ import { getAuth } from "@/lib/auth";
 import { getCatalogForUser } from "@/lib/server-catalog";
 
 export async function GET() {
+  const requestHeaders = await headers();
   const session = await getAuth().api.getSession({
-    headers: await headers(),
+    headers: requestHeaders,
   });
   const catalog = getCatalogForUser(
     session?.user as { username?: string | null } | undefined
