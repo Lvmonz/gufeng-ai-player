@@ -42,9 +42,11 @@ import {
 import { cn } from "@/lib/utils";
 import type { MusicCatalog, TrackItem } from "@/types/music";
 import {
+  Check,
   CloudCheck,
   Disc3,
   Heart,
+  Link2,
   ListMusic,
   LogIn,
   Pause,
@@ -52,6 +54,7 @@ import {
   Repeat,
   Repeat1,
   Search,
+  Share2,
   Shuffle,
   SkipBack,
   SkipForward,
@@ -59,6 +62,7 @@ import {
   UserCheck,
   Volume2,
   VolumeX,
+  X,
 } from "lucide-react";
 
 type RepeatMode = "all" | "one" | "off";
@@ -98,6 +102,17 @@ export function PlayerWorkspace({ catalog }: PlayerWorkspaceProps) {
   const [repeatMode, setRepeatMode] = useState<RepeatMode>("all");
 
   const [confirmClearFavs, setConfirmClearFavs] = useState<boolean>(false);
+  const trackRowRefs = useRef<Map<string, HTMLDivElement>>(new Map());
+  const pendingSharedAutoplayRef = useRef<boolean>(false);
+  const sharedInitHandledRef = useRef<boolean>(false);
+  const shareTimerRef = useRef<number | null>(null);
+  const [copiedTrackId, setCopiedTrackId] = useState<string | null>(null);
+  const [shareToast, setShareToast] = useState<string | null>(null);
+  const [sharedBanner, setSharedBanner] = useState<
+    | { status: "matched"; track: TrackItem; autoplayBlocked: boolean }
+    | { status: "missing"; trackId: string }
+    | null
+  >(null);
   const [authDialogOpen, setAuthDialogOpen] = useState<boolean>(false);
   const [authDefaultTab, setAuthDefaultTab] = useState<
     "login" | "register" | "forgot"
@@ -297,13 +312,132 @@ export function PlayerWorkspace({ catalog }: PlayerWorkspaceProps) {
 
   const activeQueue = filteredTracks.length > 0 ? filteredTracks : catalog.tracks;
 
-  const playTrack = useCallback((track: TrackItem) => {
-    setCurrentTrackId(track.id);
-    setCurrentTime(0);
-    setDuration(track.durationSec || 0);
-    setAudioError(null);
-    setIsPlaying(true);
+  const syncTrackUrlParam = useCallback((trackId: string) => {
+    if (typeof window === "undefined") return;
+    const url = new URL(window.location.href);
+    url.searchParams.set("track", trackId);
+    window.history.replaceState(null, "", `${url.pathname}${url.search}${url.hash}`);
   }, []);
+
+  const copyTrackShareUrl = useCallback(
+    (track: TrackItem) => {
+      if (typeof window === "undefined") return;
+      const url = new URL("/", window.location.origin);
+      url.searchParams.set("track", track.id);
+      const shareUrl = url.toString();
+
+      const finishCopy = (ok: boolean) => {
+        if (shareTimerRef.current !== null) {
+          window.clearTimeout(shareTimerRef.current);
+        }
+        if (ok) {
+          setCopiedTrackId(track.id);
+          setShareToast(`已复制《${track.title}》播放链接，任何人打开即可播放`);
+        } else {
+          setShareToast(`请手动复制播放链接：${shareUrl}`);
+        }
+        shareTimerRef.current = window.setTimeout(() => {
+          setCopiedTrackId(null);
+          setShareToast(null);
+          shareTimerRef.current = null;
+        }, 2800);
+      };
+
+      const fallbackCopy = () => {
+        try {
+          const textarea = document.createElement("textarea");
+          textarea.value = shareUrl;
+          textarea.setAttribute("readonly", "");
+          textarea.style.position = "fixed";
+          textarea.style.opacity = "0";
+          document.body.appendChild(textarea);
+          textarea.select();
+          const copied = document.execCommand("copy");
+          document.body.removeChild(textarea);
+          finishCopy(copied);
+        } catch {
+          finishCopy(false);
+        }
+      };
+
+      if (navigator.clipboard?.writeText) {
+        void navigator.clipboard
+          .writeText(shareUrl)
+          .then(() => finishCopy(true))
+          .catch(() => fallbackCopy());
+      } else {
+        fallbackCopy();
+      }
+    },
+    []
+  );
+
+  useEffect(() => {
+    return () => {
+      if (shareTimerRef.current !== null) {
+        window.clearTimeout(shareTimerRef.current);
+      }
+    };
+  }, []);
+
+  useEffect(() => {
+    if (sharedInitHandledRef.current || typeof window === "undefined") return;
+    const sharedId = new URLSearchParams(window.location.search).get("track")?.trim();
+    if (!sharedId) return;
+    sharedInitHandledRef.current = true;
+
+    const rafId = window.requestAnimationFrame(() => {
+      const target = catalog.tracks.find((t) => t.id === sharedId);
+      if (!target) {
+        setSharedBanner({ status: "missing", trackId: sharedId });
+        return;
+      }
+      pendingSharedAutoplayRef.current = true;
+      setSelectedArtist("ALL");
+      setArchetypeFilter("ALL");
+      setSearchQuery("");
+      setSortBy("index");
+      setCurrentTrackId(target.id);
+      setCurrentTime(0);
+      setDuration(target.durationSec || 0);
+      setAudioError(null);
+      setSharedBanner({ status: "matched", track: target, autoplayBlocked: false });
+    });
+
+    return () => window.cancelAnimationFrame(rafId);
+  }, [catalog.tracks]);
+
+  const sharedMatchedId =
+    sharedBanner?.status === "matched" ? sharedBanner.track.id : null;
+
+  useEffect(() => {
+    if (!sharedMatchedId) return;
+    const rafId = window.requestAnimationFrame(() => {
+      trackRowRefs.current.get(sharedMatchedId)?.scrollIntoView({
+        block: "center",
+        inline: "nearest",
+        behavior: "smooth",
+      });
+    });
+    return () => window.cancelAnimationFrame(rafId);
+  }, [sharedMatchedId]);
+
+  const playTrack = useCallback(
+    (track: TrackItem) => {
+      setCurrentTrackId(track.id);
+      setCurrentTime(0);
+      setDuration(track.durationSec || 0);
+      setAudioError(null);
+      setIsPlaying(true);
+      syncTrackUrlParam(track.id);
+      setSharedBanner((prev) =>
+        prev && prev.status === "matched" && prev.track.id === track.id
+          ? { ...prev, autoplayBlocked: false }
+          : prev
+      );
+    },
+    [syncTrackUrlParam]
+  );
 
   const playNext = useCallback(
     (autoTriggered = false) => {
@@ -368,8 +502,31 @@ export function PlayerWorkspace({ catalog }: PlayerWorkspaceProps) {
     if (!el || !currentTrack?.audioUrl) return;
     el.src = currentTrack.audioUrl;
     el.load();
-    if (isPlaying) {
-      void el.play().catch(() => setIsPlaying(false));
+    const shouldAutoPlayShared = pendingSharedAutoplayRef.current;
+    pendingSharedAutoplayRef.current = false;
+    if (isPlaying || shouldAutoPlayShared) {
+      void el
+        .play()
+        .then(() => {
+          setIsPlaying(true);
+          if (shouldAutoPlayShared) {
+            setSharedBanner((prev) =>
+              prev && prev.status === "matched"
+                ? { ...prev, autoplayBlocked: false }
+                : prev
+            );
+          }
+        })
+        .catch(() => {
+          setIsPlaying(false);
+          if (shouldAutoPlayShared) {
+            setSharedBanner((prev) =>
+              prev && prev.status === "matched"
+                ? { ...prev, autoplayBlocked: true }
+                : prev
+            );
+          }
+        });
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [currentTrack?.id, currentTrack?.audioUrl]);
@@ -545,6 +702,114 @@ export function PlayerWorkspace({ catalog }: PlayerWorkspaceProps) {
       <main className="flex-1 max-w-7xl w-full mx-auto px-4 sm:px-6 py-4 grid grid-cols-1 lg:grid-cols-12 gap-4 lg:[@media(min-height:660px)]:min-h-0">
         {/* Left Library Column */}
         <section className="lg:col-span-8 flex flex-col gap-3 min-w-0 lg:[@media(min-height:660px)]:min-h-0">
+          {sharedBanner && (
+            <Card
+              className={cn(
+                "shrink-0 px-4 py-3 border flex flex-col sm:flex-row sm:items-center justify-between gap-3",
+                sharedBanner.status === "matched"
+                  ? "bg-gradient-to-r from-amber-500/12 via-card/85 to-teal-500/12 border-amber-500/35"
+                  : "bg-card/75 border-border/80"
+              )}
+            >
+              {sharedBanner.status === "matched" ? (
+                <>
+                  <div className="min-w-0 flex items-start sm:items-center gap-3">
+                    <div className="size-9 rounded-lg bg-amber-500/20 border border-amber-500/30 flex items-center justify-center shrink-0">
+                      <Link2 className="size-4 text-amber-300" />
+                    </div>
+                    <div className="min-w-0">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <Badge
+                          variant="outline"
+                          className="text-[10px] border-amber-500/40 bg-amber-500/10 text-amber-200"
+                        >
+                          来自分享播放链接
+                        </Badge>
+                        <span className="text-sm font-semibold text-foreground truncate">
+                          《{sharedBanner.track.title}》 · {sharedBanner.track.artist}
+                        </span>
+                      </div>
+                      <p className="text-xs text-muted-foreground mt-0.5">
+                        {sharedBanner.autoplayBlocked
+                          ? "浏览器限制了自动播放，点击右侧「立即播放」即可收听，同步歌词已就绪。"
+                          : isPlaying && currentTrackId === sharedBanner.track.id
+                          ? "正在播放分享曲目，右侧可查看同步歌词。"
+                          : "已为您定位分享曲目，点击「立即播放」即可开始收听。"}
+                      </p>
+                    </div>
+                  </div>
+                  <div className="flex items-center gap-1.5 shrink-0">
+                    <Button
+                      size="sm"
+                      onClick={() => {
+                        if (currentTrack?.id === sharedBanner.track.id) {
+                          togglePlay();
+                          setSharedBanner((prev) =>
+                            prev && prev.status === "matched"
+                              ? { ...prev, autoplayBlocked: false }
+                              : prev
+                          );
+                        } else {
+                          playTrack(sharedBanner.track);
+                        }
+                      }}
+                      className="h-8 text-xs bg-amber-500 text-zinc-950 hover:bg-amber-400"
+                    >
+                      {isPlaying && currentTrackId === sharedBanner.track.id ? (
+                        <>
+                          <Pause className="size-3.5 mr-1 fill-current" />
+                          暂停播放
+                        </>
+                      ) : (
+                        <>
+                          <Play className="size-3.5 mr-1 fill-current" />
+                          立即播放
+                        </>
+                      )}
+                    </Button>
+                    <Button
+                      variant="outline"
+                      size="icon-sm"
+                      onClick={() => copyTrackShareUrl(sharedBanner.track)}
+                      aria-label="复制播放链接"
+                      title="复制此歌曲播放链接"
+                      className="border-border/70"
+                    >
+                      {copiedTrackId === sharedBanner.track.id ? (
+                        <Check className="size-3.5 text-teal-300" />
+                      ) : (
+                        <Share2 className="size-3.5" />
+                      )}
+                    </Button>
+                    <Button
+                      variant="ghost"
+                      size="icon-sm"
+                      onClick={() => setSharedBanner(null)}
+                      aria-label="关闭分享提示"
+                      title="关闭"
+                    >
+                      <X className="size-3.5" />
+                    </Button>
+                  </div>
+                </>
+              ) : (
+                <>
+                  <div className="text-xs text-muted-foreground">
+                    未找到编号为 <span className="font-mono text-foreground">{sharedBanner.trackId}</span>{" "}
+                    的分享曲目，已为您展示完整曲库。
+                  </div>
+                  <Button
+                    variant="ghost"
+                    size="icon-sm"
+                    onClick={() => setSharedBanner(null)}
+                    aria-label="关闭提示"
+                  >
+                    <X className="size-3.5" />
+                  </Button>
+                </>
+              )}
+            </Card>
+          )}
           {/* Artist Selector Pills */}
           <Card className="p-3 bg-card/60 border-border/70">
             <div className="flex flex-wrap gap-1.5">
@@ -790,6 +1055,13 @@ export function PlayerWorkspace({ catalog }: PlayerWorkspaceProps) {
                     return (
                       <div
                         key={track.id}
+                        ref={(node) => {
+                          if (node) {
+                            trackRowRefs.current.set(track.id, node);
+                          } else {
+                            trackRowRefs.current.delete(track.id);
+                          }
+                        }}
                         className={cn(
                           "px-4 py-3 flex items-center justify-between gap-3 transition-colors group hover:bg-muted/40",
                           isCurrent && "bg-amber-500/10"
@@ -861,6 +1133,40 @@ export function PlayerWorkspace({ catalog }: PlayerWorkspaceProps) {
                                 <Button
                                   variant="ghost"
                                   size="icon-sm"
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    copyTrackShareUrl(track);
+                                  }}
+                                  aria-label={
+                                    copiedTrackId === track.id
+                                      ? "已复制播放链接"
+                                      : "分享播放链接"
+                                  }
+                                  className={cn(
+                                    copiedTrackId === track.id
+                                      ? "text-teal-300 hover:text-teal-200"
+                                      : "text-muted-foreground hover:text-teal-300"
+                                  )}
+                                />
+                              }
+                            >
+                              {copiedTrackId === track.id ? (
+                                <Check className="size-4" />
+                              ) : (
+                                <Share2 className="size-4" />
+                              )}
+                            </TooltipTrigger>
+                            <TooltipContent>
+                              {copiedTrackId === track.id ? "已复制播放链接" : "分享播放链接"}
+                            </TooltipContent>
+                          </Tooltip>
+
+                          <Tooltip>
+                            <TooltipTrigger
+                              render={
+                                <Button
+                                  variant="ghost"
+                                  size="icon-sm"
                                   onClick={() => toggleFavorite(track.id)}
                                   aria-label={
                                     favoriteSet.has(track.id)
@@ -905,8 +1211,10 @@ export function PlayerWorkspace({ catalog }: PlayerWorkspaceProps) {
               currentTime={currentTime}
               isPlaying={isPlaying}
               isFavorite={currentTrack ? favoriteSet.has(currentTrack.id) : false}
+              isShareCopied={currentTrack ? copiedTrackId === currentTrack.id : false}
               onSeek={seekTo}
               onToggleFavorite={toggleFavorite}
+              onShareTrack={copyTrackShareUrl}
             />
           </Card>
         </aside>
@@ -962,33 +1270,60 @@ export function PlayerWorkspace({ catalog }: PlayerWorkspaceProps) {
                 </div>
               </div>
               {currentTrack && (
-                <Button
-                  variant="ghost"
-                  size="icon-sm"
-                  onClick={() => toggleFavorite(currentTrack.id)}
-                  aria-label={
-                    favoriteSet.has(currentTrack.id) ? "取消收藏" : "加入收藏"
-                  }
-                  aria-pressed={favoriteSet.has(currentTrack.id)}
-                  title={
-                    favoriteSet.has(currentTrack.id)
-                      ? "取消收藏 (L)"
-                      : "加入收藏 (L)"
-                  }
-                  className={cn(
-                    "shrink-0",
-                    favoriteSet.has(currentTrack.id)
-                      ? "text-rose-400 hover:text-rose-300"
-                      : "text-muted-foreground hover:text-rose-300"
-                  )}
-                >
-                  <Heart
+                <div className="flex items-center gap-0.5 shrink-0">
+                  <Button
+                    variant="ghost"
+                    size="icon-sm"
+                    onClick={() => copyTrackShareUrl(currentTrack)}
+                    aria-label={
+                      copiedTrackId === currentTrack.id
+                        ? "已复制播放链接"
+                        : "分享当前曲目链接"
+                    }
+                    title={
+                      copiedTrackId === currentTrack.id
+                        ? "已复制播放链接"
+                        : "分享此曲播放链接"
+                    }
                     className={cn(
-                      "size-4",
-                      favoriteSet.has(currentTrack.id) && "fill-current"
+                      copiedTrackId === currentTrack.id
+                        ? "text-teal-300 hover:text-teal-200"
+                        : "text-muted-foreground hover:text-teal-300"
                     )}
-                  />
-                </Button>
+                  >
+                    {copiedTrackId === currentTrack.id ? (
+                      <Check className="size-4" />
+                    ) : (
+                      <Share2 className="size-4" />
+                    )}
+                  </Button>
+                  <Button
+                    variant="ghost"
+                    size="icon-sm"
+                    onClick={() => toggleFavorite(currentTrack.id)}
+                    aria-label={
+                      favoriteSet.has(currentTrack.id) ? "取消收藏" : "加入收藏"
+                    }
+                    aria-pressed={favoriteSet.has(currentTrack.id)}
+                    title={
+                      favoriteSet.has(currentTrack.id)
+                        ? "取消收藏 (L)"
+                        : "加入收藏 (L)"
+                    }
+                    className={cn(
+                      favoriteSet.has(currentTrack.id)
+                        ? "text-rose-400 hover:text-rose-300"
+                        : "text-muted-foreground hover:text-rose-300"
+                    )}
+                  >
+                    <Heart
+                      className={cn(
+                        "size-4",
+                        favoriteSet.has(currentTrack.id) && "fill-current"
+                      )}
+                    />
+                  </Button>
+                </div>
               )}
             </div>
 
@@ -1099,8 +1434,12 @@ export function PlayerWorkspace({ catalog }: PlayerWorkspaceProps) {
                     isFavorite={
                       currentTrack ? favoriteSet.has(currentTrack.id) : false
                     }
+                    isShareCopied={
+                      currentTrack ? copiedTrackId === currentTrack.id : false
+                    }
                     onSeek={seekTo}
                     onToggleFavorite={toggleFavorite}
+                    onShareTrack={copyTrackShareUrl}
                   />
                 </SheetContent>
               </Sheet>
@@ -1108,6 +1447,17 @@ export function PlayerWorkspace({ catalog }: PlayerWorkspaceProps) {
           </div>
         </div>
       </footer>
+
+      {shareToast && (
+        <div
+          role="status"
+          aria-live="polite"
+          className="fixed bottom-24 right-4 z-50 max-w-sm rounded-xl border border-teal-500/40 bg-card/95 backdrop-blur-md px-3.5 py-2.5 text-xs text-teal-100 shadow-xl flex items-center gap-2"
+        >
+          <Check className="size-4 text-teal-300 shrink-0" />
+          <span className="truncate">{shareToast}</span>
+        </div>
+      )}
 
       <AuthDialog
         open={authDialogOpen}

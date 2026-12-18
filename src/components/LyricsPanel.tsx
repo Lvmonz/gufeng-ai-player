@@ -7,15 +7,17 @@ import { ScrollArea } from "@/components/ui/scroll-area";
 import { formatDuration, getArchetypeDisplay } from "@/lib/catalog";
 import type { TrackItem } from "@/types/music";
 import { cn } from "@/lib/utils";
-import { Disc3, Heart } from "lucide-react";
+import { Check, Disc3, Heart, Share2 } from "lucide-react";
 
 interface LyricsPanelProps {
   track: TrackItem | null;
   currentTime: number;
   isPlaying: boolean;
   isFavorite?: boolean;
+  isShareCopied?: boolean;
   onSeek: (time: number) => void;
   onToggleFavorite?: (trackId: string) => void;
+  onShareTrack?: (track: TrackItem) => void;
 }
 
 export function LyricsPanel({
@@ -23,8 +25,10 @@ export function LyricsPanel({
   currentTime,
   isPlaying,
   isFavorite = false,
+  isShareCopied = false,
   onSeek,
   onToggleFavorite,
+  onShareTrack,
 }: LyricsPanelProps) {
   const viewportRef = useRef<HTMLDivElement | null>(null);
   const activeLineRef = useRef<HTMLButtonElement | null>(null);
@@ -123,6 +127,26 @@ export function LyricsPanel({
           </div>
         </div>
         <div className="flex items-center gap-1.5 shrink-0">
+          {onShareTrack && (
+            <Button
+              variant="outline"
+              size="icon-sm"
+              onClick={() => onShareTrack(track)}
+              aria-label={isShareCopied ? "已复制播放链接" : "分享播放链接"}
+              title={isShareCopied ? "已复制播放链接" : "分享此歌曲播放链接"}
+              className={cn(
+                "border-border/70 hover:bg-teal-500/10 hover:text-teal-300 hover:border-teal-500/30",
+                isShareCopied &&
+                  "border-teal-500/40 bg-teal-500/15 text-teal-300"
+              )}
+            >
+              {isShareCopied ? (
+                <Check className="size-3.5" />
+              ) : (
+                <Share2 className="size-3.5" />
+              )}
+            </Button>
+          )}
           {onToggleFavorite && (
             <Button
               variant="outline"

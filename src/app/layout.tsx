@@ -22,7 +22,7 @@ const notoSerifSC = Noto_Serif_SC({
 export const metadata: Metadata = {
   title: "清徽雅韵 · 古风女声原创音乐典藏馆",
   description:
-    "收录十二位古风女歌手典藏独唱作品的云端音乐播放器，支持同步歌词与个人收藏。",
+    "收录十二位古风女歌手与精选原创声乐作品的云端音乐播放器，支持同步歌词、个人收藏与直链分享。",
 };
 
 export default function RootLayout({
