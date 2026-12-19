@@ -54,6 +54,7 @@ import {
   Heart,
   Link2,
   ListMusic,
+  Loader2,
   LogIn,
   Pause,
   Play,
@@ -84,6 +85,20 @@ const SORT_LABELS: Record<SortBy, string> = {
 interface PlayerWorkspaceProps {
   initialCatalog: MusicCatalog;
 }
+
+interface WeixinJSBridgeLike {
+  invoke: (
+    api: string,
+    params: Record<string, unknown>,
+    callback: () => void
+  ) => void;
+}
+
+const WECHAT_INLINE_ATTRS = {
+  "webkit-playsinline": "true",
+  "x5-playsinline": "true",
+  "x5-video-player-type": "h5",
+} as Record<string, string>;
 
 export function PlayerWorkspace({ initialCatalog }: PlayerWorkspaceProps) {
   const audioRef = useRef<HTMLAudioElement | null>(null);
@@ -120,6 +135,7 @@ export function PlayerWorkspace({ initialCatalog }: PlayerWorkspaceProps) {
     initialCatalog.tracks[0]?.durationSec ?? 0
   );
   const [audioError, setAudioError] = useState<string | null>(null);
+  const [isAudioBuffering, setIsAudioBuffering] = useState<boolean>(false);
   const [volume, setVolume] = useState<number>(0.85);
   const [isMuted, setIsMuted] = useState<boolean>(false);
   const [shuffle, setShuffle] = useState<boolean>(false);
@@ -127,6 +143,8 @@ export function PlayerWorkspace({ initialCatalog }: PlayerWorkspaceProps) {
 
   const [confirmClearFavs, setConfirmClearFavs] = useState<boolean>(false);
   const trackRowRefs = useRef<Map<string, HTMLDivElement>>(new Map());
+  const loadedAudioUrlRef = useRef<string | null>(null);
+  const attemptedWeixinAutoplayRef = useRef<boolean>(false);
   const pendingSharedAutoplayRef = useRef<boolean>(false);
   const sharedInitHandledRef = useRef<boolean>(false);
   const shareTimerRef = useRef<number | null>(null);
@@ -436,6 +454,84 @@ export function PlayerWorkspace({ initialCatalog }: PlayerWorkspaceProps) {
     };
   }, []);
 
+  const attemptAudioPlayback = useCallback(
+    (track: TrackItem, opts?: { isSharedAutoplay?: boolean }) => {
+      const el = audioRef.current;
+      if (!el || !track.audioUrl) return;
+      const isSharedAutoplay = Boolean(opts?.isSharedAutoplay);
+
+      if (loadedAudioUrlRef.current !== track.audioUrl || el.error) {
+        loadedAudioUrlRef.current = track.audioUrl;
+        el.src = track.audioUrl;
+        el.load();
+      }
+
+      setIsAudioBuffering(true);
+      setAudioError(null);
+
+      try {
+        const playPromise = el.play();
+        if (playPromise && typeof playPromise.then === "function") {
+          playPromise
+            .then(() => {
+              if (loadedAudioUrlRef.current !== track.audioUrl) return;
+              setIsPlaying(true);
+              setIsAudioBuffering(false);
+              setAudioError(null);
+              if (isSharedAutoplay) {
+                setSharedBanner((prev) =>
+                  prev && prev.status === "matched"
+                    ? { ...prev, autoplayBlocked: false }
+                    : prev
+                );
+              }
+            })
+            .catch((err: unknown) => {
+              if (loadedAudioUrlRef.current !== track.audioUrl) return;
+              const errName =
+                err instanceof DOMException || err instanceof Error
+                  ? err.name
+                  : "";
+              if (errName === "AbortError") {
+                setIsAudioBuffering(false);
+                return;
+              }
+              setIsPlaying(false);
+              setIsAudioBuffering(false);
+              if (errName === "NotAllowedError") {
+                if (isSharedAutoplay) {
+                  setSharedBanner((prev) =>
+                    prev && prev.status === "matched"
+                      ? { ...prev, autoplayBlocked: true }
+                      : prev
+                  );
+                } else {
+                  setAudioError("浏览器需要再次轻触播放按钮以启动音频");
+                }
+              } else {
+                setAudioError(
+                  `音频加载受阻（${errName || "网络或解码异常"}），请重试`
+                );
+              }
+            });
+        }
+      } catch {
+        setIsPlaying(false);
+        setIsAudioBuffering(false);
+        if (isSharedAutoplay) {
+          setSharedBanner((prev) =>
+            prev && prev.status === "matched"
+              ? { ...prev, autoplayBlocked: true }
+              : prev
+          );
+        } else {
+          setAudioError("无法启动音频播放，请刷新或更换浏览器重试");
+        }
+      }
+    },
+    []
+  );
+
   useEffect(() => {
     if (sharedInitHandledRef.current || typeof window === "undefined") return;
     const sharedId = new URLSearchParams(window.location.search).get("track")?.trim();
@@ -458,10 +554,47 @@ export function PlayerWorkspace({ initialCatalog }: PlayerWorkspaceProps) {
       setDuration(target.durationSec || 0);
       setAudioError(null);
       setSharedBanner({ status: "matched", track: target, autoplayBlocked: false });
+
+      const bridge = (
+        window as unknown as { WeixinJSBridge?: WeixinJSBridgeLike }
+      ).WeixinJSBridge;
+      if (bridge) {
+        bridge.invoke("getNetworkType", {}, () => {
+          pendingSharedAutoplayRef.current = false;
+          attemptAudioPlayback(target, { isSharedAutoplay: true });
+        });
+      } else {
+        pendingSharedAutoplayRef.current = false;
+        attemptAudioPlayback(target, { isSharedAutoplay: true });
+      }
     });
 
     return () => window.cancelAnimationFrame(rafId);
-  }, [catalog.tracks]);
+  }, [catalog.tracks, attemptAudioPlayback]);
+
+  useEffect(() => {
+    if (typeof document === "undefined") return;
+    const onBridgeReady = () => {
+      if (attemptedWeixinAutoplayRef.current) return;
+      if (!currentTrack || sharedBanner?.status !== "matched") return;
+      if (audioRef.current && !audioRef.current.paused) return;
+      attemptedWeixinAutoplayRef.current = true;
+      const bridge = (
+        window as unknown as { WeixinJSBridge?: WeixinJSBridgeLike }
+      ).WeixinJSBridge;
+      if (bridge) {
+        bridge.invoke("getNetworkType", {}, () => {
+          attemptAudioPlayback(currentTrack, { isSharedAutoplay: true });
+        });
+      } else {
+        attemptAudioPlayback(currentTrack, { isSharedAutoplay: true });
+      }
+    };
+    document.addEventListener("WeixinJSBridgeReady", onBridgeReady, false);
+    return () => {
+      document.removeEventListener("WeixinJSBridgeReady", onBridgeReady, false);
+    };
+  }, [currentTrack, sharedBanner?.status, attemptAudioPlayback]);
 
   const sharedMatchedId =
     sharedBanner?.status === "matched" ? sharedBanner.track.id : null;
@@ -480,6 +613,9 @@ export function PlayerWorkspace({ initialCatalog }: PlayerWorkspaceProps) {
 
   const playTrack = useCallback(
     (track: TrackItem) => {
+      pendingSharedAutoplayRef.current = false;
+      suppressNextAutoplayRef.current = false;
+      attemptAudioPlayback(track);
       setCurrentTrackId(track.id);
       setCurrentTime(0);
       setDuration(track.durationSec || 0);
@@ -492,7 +628,7 @@ export function PlayerWorkspace({ initialCatalog }: PlayerWorkspaceProps) {
           : prev
       );
     },
-    [syncTrackUrlParam]
+    [attemptAudioPlayback, syncTrackUrlParam]
   );
 
   const playNext = useCallback(
@@ -500,9 +636,9 @@ export function PlayerWorkspace({ initialCatalog }: PlayerWorkspaceProps) {
       if (activeQueue.length === 0) return;
       if (autoTriggered && repeatMode === "one") {
         const el = audioRef.current;
-        if (el) {
+        if (el && currentTrack) {
           el.currentTime = 0;
-          void el.play();
+          attemptAudioPlayback(currentTrack);
         }
         return;
       }
@@ -523,9 +659,18 @@ export function PlayerWorkspace({ initialCatalog }: PlayerWorkspaceProps) {
         playTrack(activeQueue[0]);
       } else {
         setIsPlaying(false);
+        setIsAudioBuffering(false);
       }
     },
-    [activeQueue, currentTrackId, playTrack, repeatMode, shuffle]
+    [
+      activeQueue,
+      attemptAudioPlayback,
+      currentTrack,
+      currentTrackId,
+      playTrack,
+      repeatMode,
+      shuffle,
+    ]
   );
 
   const playPrev = useCallback(() => {
@@ -548,10 +693,11 @@ export function PlayerWorkspace({ initialCatalog }: PlayerWorkspaceProps) {
     if (isPlaying) {
       el.pause();
       setIsPlaying(false);
+      setIsAudioBuffering(false);
     } else {
-      void el.play().then(() => setIsPlaying(true)).catch(() => setIsPlaying(false));
+      attemptAudioPlayback(currentTrack);
     }
-  }, [currentTrack, isPlaying]);
+  }, [attemptAudioPlayback, currentTrack, isPlaying]);
 
   useEffect(() => {
     if (isSessionPending) return;
@@ -632,35 +778,18 @@ export function PlayerWorkspace({ initialCatalog }: PlayerWorkspaceProps) {
   useEffect(() => {
     const el = audioRef.current;
     if (!el || !currentTrack?.audioUrl) return;
-    el.src = currentTrack.audioUrl;
-    el.load();
     const shouldSuppress = suppressNextAutoplayRef.current;
     suppressNextAutoplayRef.current = false;
     const shouldAutoPlayShared = pendingSharedAutoplayRef.current;
     pendingSharedAutoplayRef.current = false;
-    if (!shouldSuppress && (isPlaying || shouldAutoPlayShared)) {
-      void el
-        .play()
-        .then(() => {
-          setIsPlaying(true);
-          if (shouldAutoPlayShared) {
-            setSharedBanner((prev) =>
-              prev && prev.status === "matched"
-                ? { ...prev, autoplayBlocked: false }
-                : prev
-            );
-          }
-        })
-        .catch(() => {
-          setIsPlaying(false);
-          if (shouldAutoPlayShared) {
-            setSharedBanner((prev) =>
-              prev && prev.status === "matched"
-                ? { ...prev, autoplayBlocked: true }
-                : prev
-            );
-          }
-        });
+
+    if (loadedAudioUrlRef.current !== currentTrack.audioUrl) {
+      loadedAudioUrlRef.current = currentTrack.audioUrl;
+      el.src = currentTrack.audioUrl;
+      el.load();
+      if (!shouldSuppress && shouldAutoPlayShared) {
+        attemptAudioPlayback(currentTrack, { isSharedAutoplay: true });
+      }
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [currentTrack?.id, currentTrack?.audioUrl]);
@@ -702,12 +831,21 @@ export function PlayerWorkspace({ initialCatalog }: PlayerWorkspaceProps) {
     return () => window.removeEventListener("keydown", onKeyDown);
   }, [togglePlay, playNext, playPrev, currentTrackId, toggleFavorite]);
 
-  const seekTo = useCallback((sec: number) => {
-    const el = audioRef.current;
-    if (!el) return;
-    el.currentTime = sec;
-    setCurrentTime(sec);
-  }, []);
+  const seekTo = useCallback(
+    (sec: number) => {
+      const el = audioRef.current;
+      if (!el) return;
+      try {
+        if (el.readyState >= 1) {
+          el.currentTime = sec;
+        }
+        setCurrentTime(sec);
+      } catch {
+        // Ignore seek errors while media metadata is still loading on mobile
+      }
+    },
+    []
+  );
 
   const cycleRepeat = () => {
     setRepeatMode((prev) =>
@@ -736,18 +874,43 @@ export function PlayerWorkspace({ initialCatalog }: PlayerWorkspaceProps) {
       <audio
         ref={audioRef}
         preload="metadata"
+        playsInline
+        {...WECHAT_INLINE_ATTRS}
+        onLoadStart={() => setAudioError(null)}
+        onWaiting={() => setIsAudioBuffering(true)}
+        onPlaying={() => {
+          setIsAudioBuffering(false);
+          setAudioError(null);
+          setIsPlaying(true);
+        }}
         onTimeUpdate={(e) => setCurrentTime(e.currentTarget.currentTime)}
         onLoadedMetadata={(e) =>
           setDuration(e.currentTarget.duration || currentTrack?.durationSec || 0)
         }
-        onCanPlay={() => setAudioError(null)}
-        onError={() => {
+        onCanPlay={() => {
+          setIsAudioBuffering(false);
+          setAudioError(null);
+        }}
+        onError={(e) => {
           setIsPlaying(false);
-          setAudioError("音频资源加载失败，请稍后重试或切换下一首");
+          setIsAudioBuffering(false);
+          const code = e.currentTarget.error?.code;
+          const detail =
+            code === 2
+              ? "网络连接中断"
+              : code === 3
+              ? "音频解码异常"
+              : code === 4
+              ? "音频资源暂不可用"
+              : "加载失败";
+          setAudioError(`音频${detail}，请点击重试或切换曲目`);
         }}
         onEnded={() => playNext(true)}
         onPlay={() => setIsPlaying(true)}
-        onPause={() => setIsPlaying(false)}
+        onPause={() => {
+          setIsAudioBuffering(false);
+          setIsPlaying(false);
+        }}
       />
 
       {/* Compact Top Editorial Bar */}
@@ -836,6 +999,31 @@ export function PlayerWorkspace({ initialCatalog }: PlayerWorkspaceProps) {
       <main className="flex-1 max-w-7xl w-full mx-auto px-4 sm:px-6 py-4 grid grid-cols-1 lg:grid-cols-12 gap-4 lg:[@media(min-height:660px)]:min-h-0">
         {/* Left Library Column */}
         <section className="lg:col-span-8 flex flex-col gap-3 min-w-0 lg:[@media(min-height:660px)]:min-h-0">
+          {audioError && !sharedBanner && (
+            <Card className="shrink-0 px-4 py-2.5 border border-rose-500/40 bg-rose-500/10 text-xs text-rose-200 flex items-center justify-between gap-3">
+              <span>{audioError}</span>
+              <div className="flex items-center gap-1.5 shrink-0">
+                {currentTrack && (
+                  <Button
+                    size="xs"
+                    variant="secondary"
+                    onClick={() => attemptAudioPlayback(currentTrack)}
+                    className="bg-rose-500/20 text-rose-100 hover:bg-rose-500/30"
+                  >
+                    重试播放
+                  </Button>
+                )}
+                <Button
+                  size="icon-xs"
+                  variant="ghost"
+                  onClick={() => setAudioError(null)}
+                  aria-label="关闭错误提示"
+                >
+                  <X className="size-3.5" />
+                </Button>
+              </div>
+            </Card>
+          )}
           {sharedBanner && (
             <Card
               className={cn(
@@ -864,11 +1052,17 @@ export function PlayerWorkspace({ initialCatalog }: PlayerWorkspaceProps) {
                         </span>
                       </div>
                       <p className="text-xs text-muted-foreground mt-0.5">
-                        {sharedBanner.autoplayBlocked
-                          ? "浏览器限制了自动播放，点击右侧「立即播放」即可收听，同步歌词已就绪。"
-                          : isPlaying && currentTrackId === sharedBanner.track.id
-                          ? "正在播放分享曲目，右侧可查看同步歌词。"
-                          : "已为您定位分享曲目，点击「立即播放」即可开始收听。"}
+                        {audioError ? (
+                          <span className="text-rose-300">{audioError}</span>
+                        ) : sharedBanner.autoplayBlocked ? (
+                          "浏览器限制了自动播放，点击右侧「立即播放」即可收听，同步歌词已就绪。"
+                        ) : isAudioBuffering && currentTrackId === sharedBanner.track.id ? (
+                          "正在缓冲音频流，马上开始播放..."
+                        ) : isPlaying && currentTrackId === sharedBanner.track.id ? (
+                          "正在播放分享曲目，右侧可查看同步歌词。"
+                        ) : (
+                          "已为您定位分享曲目，点击「立即播放」即可开始收听。"
+                        )}
                       </p>
                     </div>
                   </div>
@@ -1219,8 +1413,12 @@ export function PlayerWorkspace({ initialCatalog }: PlayerWorkspaceProps) {
                                 : "bg-muted/70 text-muted-foreground group-hover:bg-amber-500/20 group-hover:text-amber-300"
                             )}
                           >
-                            {playingThis ? (
+                            {playingThis && isAudioBuffering ? (
+                              <Loader2 className="size-4 animate-spin" />
+                            ) : playingThis ? (
                               <Pause className="size-4 fill-current" />
+                            ) : isCurrent && isAudioBuffering ? (
+                              <Loader2 className="size-4 animate-spin" />
                             ) : isCurrent ? (
                               <Play className="size-4 fill-current ml-0.5" />
                             ) : (
@@ -1491,7 +1689,9 @@ export function PlayerWorkspace({ initialCatalog }: PlayerWorkspaceProps) {
                 className="rounded-full bg-amber-500 text-zinc-950 hover:bg-amber-400 shadow-md shadow-amber-500/20"
                 title="播放/暂停 (Space)"
               >
-                {isPlaying ? (
+                {isAudioBuffering ? (
+                  <Loader2 className="size-5 animate-spin" />
+                ) : isPlaying ? (
                   <Pause className="size-5 fill-current" />
                 ) : (
                   <Play className="size-5 fill-current ml-0.5" />

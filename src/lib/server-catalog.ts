@@ -1,9 +1,29 @@
 import catalogData from "@/data/catalog.json";
 import { filterPublicCatalog, isCatalogOwnerUser } from "@/lib/catalog";
-import type { MusicCatalog } from "@/types/music";
+import type { MusicCatalog, TrackItem } from "@/types/music";
 
-const fullCatalog = catalogData as MusicCatalog;
+const rawCatalog = catalogData as MusicCatalog;
+
+const sourceUrlByTrackId = new Map<string, string>(
+  rawCatalog.tracks.map((track) => [track.id, track.audioUrl])
+);
+
+const fullCatalog: MusicCatalog = {
+  ...rawCatalog,
+  tracks: rawCatalog.tracks.map((track) => ({
+    ...track,
+    audioUrl: `/api/audio/${encodeURIComponent(track.id)}.mp3`,
+  })),
+};
+
 const publicCatalog = filterPublicCatalog(fullCatalog);
+
+const fullTrackById = new Map<string, TrackItem>(
+  fullCatalog.tracks.map((track) => [track.id, track])
+);
+const publicTrackById = new Map<string, TrackItem>(
+  publicCatalog.tracks.map((track) => [track.id, track])
+);
 
 let fullTrackIdSet: Set<string> | null = null;
 let publicTrackIdSet: Set<string> | null = null;
@@ -32,4 +52,19 @@ export function getVisibleTrackIdSetForUser(
     publicTrackIdSet = new Set(publicCatalog.tracks.map((t) => t.id));
   }
   return publicTrackIdSet;
+}
+
+/**
+ * Resolve upstream source audio URL if and only if the track exists and is visible to `user`.
+ */
+export function getAuthorizedTrackSourceForUser(
+  user: { username?: string | null } | null | undefined,
+  trackId: string
+): { track: TrackItem; sourceUrl: string } | null {
+  const map = isCatalogOwnerUser(user) ? fullTrackById : publicTrackById;
+  const track = map.get(trackId);
+  if (!track) return null;
+  const sourceUrl = sourceUrlByTrackId.get(trackId);
+  if (!sourceUrl) return null;
+  return { track, sourceUrl };
 }
