@@ -4,7 +4,11 @@ import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore
 import { Button } from "@/components/ui/button";
 import { Slider } from "@/components/ui/slider";
 import { authClient } from "@/lib/auth-client";
-import { formatDuration } from "@/lib/catalog";
+import {
+  PUBLIC_ARTIST_SLUG,
+  formatDuration,
+  isCatalogOwnerUser,
+} from "@/lib/catalog";
 import {
   getFavoritesServerSnapshot,
   getFavoritesSnapshot,
@@ -80,6 +84,12 @@ export function SharedTrackPlayer({
 
   const { data: session } = authClient.useSession();
   const currentUserId = session?.user?.id ?? null;
+  const canPersistCloudFavorite =
+    Boolean(currentUserId) &&
+    (track.artistSlug === PUBLIC_ARTIST_SLUG ||
+      isCatalogOwnerUser(
+        session?.user as { username?: string | null } | undefined
+      ));
   const [cloudFavorites, setCloudFavorites] = useState<string[] | null>(null);
 
   const storedFavoriteIds = useSyncExternalStore(
@@ -89,7 +99,7 @@ export function SharedTrackPlayer({
   );
 
   useEffect(() => {
-    if (!currentUserId) return;
+    if (!canPersistCloudFavorite) return;
     let cancelled = false;
     fetch("/api/favorites")
       .then((res) => (res.ok ? res.json() : null))
@@ -102,15 +112,15 @@ export function SharedTrackPlayer({
     return () => {
       cancelled = true;
     };
-  }, [currentUserId]);
+  }, [canPersistCloudFavorite]);
 
-  const favoriteIds = currentUserId
+  const favoriteIds = canPersistCloudFavorite
     ? cloudFavorites ?? storedFavoriteIds
     : storedFavoriteIds;
   const isFavorite = favoriteIds.includes(track.id);
 
   const handleToggleFavorite = useCallback(() => {
-    if (!currentUserId) {
+    if (!canPersistCloudFavorite) {
       toggleFavoriteTrackId(track.id);
       return;
     }
@@ -134,7 +144,7 @@ export function SharedTrackPlayer({
       .catch(() => {
         setCloudFavorites(prev);
       });
-  }, [cloudFavorites, currentUserId, track.id]);
+  }, [canPersistCloudFavorite, cloudFavorites, track.id]);
 
   const activeIdx = useMemo(() => {
     if (track.lrc.length === 0) return -1;
@@ -320,10 +330,13 @@ export function SharedTrackPlayer({
       setCurrentTime(0);
       setDuration(next.durationSec || 0);
       if (typeof window !== "undefined") {
+        const tokenPart = next.shareToken
+          ? `?st=${encodeURIComponent(next.shareToken)}`
+          : "";
         window.history.replaceState(
           null,
           "",
-          `/s/${encodeURIComponent(next.id)}`
+          `/s/${encodeURIComponent(next.id)}${tokenPart}`
         );
       }
     },
@@ -388,7 +401,10 @@ export function SharedTrackPlayer({
 
   const copyShareUrl = useCallback(() => {
     if (typeof window === "undefined") return;
-    const shareUrl = `${window.location.origin}/s/${encodeURIComponent(track.id)}`;
+    const tokenPart = track.shareToken
+      ? `?st=${encodeURIComponent(track.shareToken)}`
+      : "";
+    const shareUrl = `${window.location.origin}/s/${encodeURIComponent(track.id)}${tokenPart}`;
 
     const done = () => {
       if (shareTimerRef.current !== null) {
@@ -423,7 +439,7 @@ export function SharedTrackPlayer({
     } else {
       fallback();
     }
-  }, [track.id]);
+  }, [track.id, track.shareToken]);
 
   const pauseAutoScroll = () => {
     manualPauseUntilRef.current = Date.now() + 4500;

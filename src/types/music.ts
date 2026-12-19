@@ -16,6 +16,7 @@ export interface TrackItem {
   archetype: string;
   archetypeLabel?: string;
   audioUrl: string;
+  shareToken?: string;
   lrc: LyricLine[];
 }
 

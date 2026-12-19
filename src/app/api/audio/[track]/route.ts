@@ -194,6 +194,7 @@ async function handleAudioRequest(
   const requestHeaders = await headers();
   const { track: rawTrackParam } = await context.params;
   const trackId = decodeURIComponent(rawTrackParam || "").replace(/\.mp3$/i, "");
+  const shareToken = req.nextUrl.searchParams.get("st");
 
   let sessionUser: { username?: string | null } | null = null;
   try {
@@ -207,7 +208,11 @@ async function handleAudioRequest(
     sessionUser = null;
   }
 
-  const authorized = getAuthorizedTrackSourceForUser(sessionUser, trackId);
+  const authorized = getAuthorizedTrackSourceForUser(
+    sessionUser,
+    trackId,
+    shareToken
+  );
   if (!authorized) {
     return NextResponse.json({ error: "Track not found or unauthorized" }, { status: 404 });
   }

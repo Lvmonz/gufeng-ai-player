@@ -1,6 +1,14 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  useSyncExternalStore,
+  type MouseEvent as ReactMouseEvent,
+} from "react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
@@ -144,6 +152,8 @@ export function PlayerWorkspace({ initialCatalog }: PlayerWorkspaceProps) {
   const [confirmClearFavs, setConfirmClearFavs] = useState<boolean>(false);
   const trackRowRefs = useRef<Map<string, HTMLDivElement>>(new Map());
   const loadedAudioUrlRef = useRef<string | null>(null);
+  const rowClickPauseTimerRef = useRef<number | null>(null);
+  const lastTrackStartRef = useRef<{ id: string; at: number } | null>(null);
   const attemptedWeixinAutoplayRef = useRef<boolean>(false);
   const pendingSharedAutoplayRef = useRef<boolean>(false);
   const sharedInitHandledRef = useRef<boolean>(false);
@@ -388,7 +398,10 @@ export function PlayerWorkspace({ initialCatalog }: PlayerWorkspaceProps) {
 
   const copyTrackShareUrl = useCallback((track: TrackItem) => {
     if (typeof window === "undefined") return;
-    const shareUrl = `${window.location.origin}/s/${encodeURIComponent(track.id)}`;
+    const tokenPart = track.shareToken
+      ? `?st=${encodeURIComponent(track.shareToken)}`
+      : "";
+    const shareUrl = `${window.location.origin}/s/${encodeURIComponent(track.id)}${tokenPart}`;
 
     const finishCopy = (ok: boolean) => {
       if (shareTimerRef.current !== null) {
@@ -438,6 +451,9 @@ export function PlayerWorkspace({ initialCatalog }: PlayerWorkspaceProps) {
     return () => {
       if (shareTimerRef.current !== null) {
         window.clearTimeout(shareTimerRef.current);
+      }
+      if (rowClickPauseTimerRef.current !== null) {
+        window.clearTimeout(rowClickPauseTimerRef.current);
       }
     };
   }, []);
@@ -603,6 +619,7 @@ export function PlayerWorkspace({ initialCatalog }: PlayerWorkspaceProps) {
     (track: TrackItem) => {
       pendingSharedAutoplayRef.current = false;
       suppressNextAutoplayRef.current = false;
+      lastTrackStartRef.current = { id: track.id, at: Date.now() };
       attemptAudioPlayback(track);
       setCurrentTrackId(track.id);
       setCurrentTime(0);
@@ -616,6 +633,75 @@ export function PlayerWorkspace({ initialCatalog }: PlayerWorkspaceProps) {
       );
     },
     [attemptAudioPlayback]
+  );
+
+  const handleRowClick = useCallback(
+    (e: ReactMouseEvent<HTMLButtonElement>, track: TrackItem) => {
+      if (rowClickPauseTimerRef.current !== null) {
+        window.clearTimeout(rowClickPauseTimerRef.current);
+        rowClickPauseTimerRef.current = null;
+      }
+      if (e.detail >= 2) {
+        return;
+      }
+      if (track.id !== currentTrackId) {
+        playTrack(track);
+        return;
+      }
+      const el = audioRef.current;
+      if (!isPlaying || el?.paused) {
+        lastTrackStartRef.current = { id: track.id, at: Date.now() };
+        attemptAudioPlayback(track);
+        return;
+      }
+      rowClickPauseTimerRef.current = window.setTimeout(() => {
+        rowClickPauseTimerRef.current = null;
+        const audioEl = audioRef.current;
+        if (audioEl && !audioEl.paused) {
+          audioEl.pause();
+          setIsPlaying(false);
+          setIsAudioBuffering(false);
+        }
+      }, 220);
+    },
+    [attemptAudioPlayback, currentTrackId, isPlaying, playTrack]
+  );
+
+  const handleRowDoubleClick = useCallback(
+    (track: TrackItem) => {
+      if (rowClickPauseTimerRef.current !== null) {
+        window.clearTimeout(rowClickPauseTimerRef.current);
+        rowClickPauseTimerRef.current = null;
+      }
+      const el = audioRef.current;
+      const recent = lastTrackStartRef.current;
+      const justStartedByClick1 =
+        Boolean(recent) &&
+        recent!.id === track.id &&
+        Date.now() - recent!.at < 650;
+
+      if (justStartedByClick1 && el && !el.paused) {
+        return;
+      }
+
+      if (track.id === currentTrackId && el) {
+        try {
+          if (el.readyState >= 1) {
+            el.currentTime = 0;
+          }
+          setCurrentTime(0);
+        } catch {
+          // Ignore seek errors before metadata finishes loading
+        }
+        lastTrackStartRef.current = { id: track.id, at: Date.now() };
+        attemptAudioPlayback(track);
+        setIsPlaying(true);
+        return;
+      }
+
+      playTrack(track);
+    },
+    [attemptAudioPlayback, currentTrackId, playTrack]
   );
 
   const playNext = useCallback(
@@ -1380,67 +1466,82 @@ export function PlayerWorkspace({ initialCatalog }: PlayerWorkspaceProps) {
                             trackRowRefs.current.delete(track.id);
                           }
                         }}
+                        onDoubleClick={() => handleRowDoubleClick(track)}
                         className={cn(
-                          "px-4 py-3 flex items-center justify-between gap-3 transition-colors group hover:bg-muted/40",
+                          "px-4 py-3 flex items-center justify-between gap-3 transition-colors group hover:bg-muted/40 select-none",
                           isCurrent && "bg-amber-500/10"
                         )}
                       >
                         <button
                           type="button"
-                          onClick={() =>
-                            isCurrent ? togglePlay() : playTrack(track)
-                          }
-                          className="flex items-center gap-3.5 min-w-0 flex-1 text-left"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            if (rowClickPauseTimerRef.current !== null) {
+                              window.clearTimeout(rowClickPauseTimerRef.current);
+                              rowClickPauseTimerRef.current = null;
+                            }
+                            if (isCurrent) {
+                              togglePlay();
+                            } else {
+                              playTrack(track);
+                            }
+                          }}
+                          onDoubleClick={(e) => e.stopPropagation()}
+                          aria-label={playingThis ? `暂停 ${track.title}` : `播放 ${track.title}`}
+                          className={cn(
+                            "size-9 rounded-lg flex items-center justify-center shrink-0 transition-colors font-mono text-xs cursor-pointer",
+                            isCurrent
+                              ? "bg-amber-500 text-zinc-950"
+                              : "bg-muted/70 text-muted-foreground group-hover:bg-amber-500/20 group-hover:text-amber-300"
+                          )}
                         >
-                          <div
-                            className={cn(
-                              "size-9 rounded-lg flex items-center justify-center shrink-0 transition-colors font-mono text-xs",
-                              isCurrent
-                                ? "bg-amber-500 text-zinc-950"
-                                : "bg-muted/70 text-muted-foreground group-hover:bg-amber-500/20 group-hover:text-amber-300"
-                            )}
-                          >
-                            {playingThis && isAudioBuffering ? (
-                              <Loader2 className="size-4 animate-spin" />
-                            ) : playingThis ? (
-                              <Pause className="size-4 fill-current" />
-                            ) : isCurrent && isAudioBuffering ? (
-                              <Loader2 className="size-4 animate-spin" />
-                            ) : isCurrent ? (
-                              <Play className="size-4 fill-current ml-0.5" />
-                            ) : (
-                              <span>{String(idx + 1).padStart(2, "0")}</span>
-                            )}
-                          </div>
+                          {playingThis && isAudioBuffering ? (
+                            <Loader2 className="size-4 animate-spin" />
+                          ) : playingThis ? (
+                            <Pause className="size-4 fill-current" />
+                          ) : isCurrent && isAudioBuffering ? (
+                            <Loader2 className="size-4 animate-spin" />
+                          ) : isCurrent ? (
+                            <Play className="size-4 fill-current ml-0.5" />
+                          ) : (
+                            <span>{String(idx + 1).padStart(2, "0")}</span>
+                          )}
+                        </button>
 
-                          <div className="min-w-0 flex-1">
-                            <div className="flex items-center gap-2">
-                              <span
-                                className={cn(
-                                  "font-medium truncate text-sm",
-                                  isCurrent && "text-amber-200 font-semibold"
-                                )}
-                              >
-                                {track.title}
-                              </span>
-                            </div>
-                            <div className="flex flex-wrap items-center gap-x-2.5 gap-y-0.5 text-[11px] text-muted-foreground mt-0.5">
-                              <span className="text-foreground/80">
-                                {track.artist}
-                              </span>
-                              <span>·</span>
-                              <span className="truncate max-w-[160px]">
-                                {track.album}
-                              </span>
-                              <span className="hidden sm:inline">·</span>
-                              <span className="hidden sm:inline font-mono">
-                                {track.key} / {Math.round(track.bpm)} BPM
-                              </span>
-                            </div>
+                        <button
+                          type="button"
+                          onClick={(e) => handleRowClick(e, track)}
+                          className="min-w-0 flex-1 text-left cursor-pointer"
+                        >
+                          <div className="flex items-center gap-2">
+                            <span
+                              className={cn(
+                                "font-medium truncate text-sm",
+                                isCurrent && "text-amber-200 font-semibold"
+                              )}
+                            >
+                              {track.title}
+                            </span>
+                          </div>
+                          <div className="flex flex-wrap items-center gap-x-2.5 gap-y-0.5 text-[11px] text-muted-foreground mt-0.5">
+                            <span className="text-foreground/80">
+                              {track.artist}
+                            </span>
+                            <span>·</span>
+                            <span className="truncate max-w-[160px]">
+                              {track.album}
+                            </span>
+                            <span className="hidden sm:inline">·</span>
+                            <span className="hidden sm:inline font-mono">
+                              {track.key} / {Math.round(track.bpm)} BPM
+                            </span>
                           </div>
                         </button>
 
-                        <div className="flex items-center gap-2 shrink-0">
+                        <div
+                          className="flex items-center gap-2 shrink-0"
+                          onDoubleClick={(e) => e.stopPropagation()}
+                        >
                           <span className="hidden md:inline-flex items-center px-2 py-0.5 rounded-md bg-background/70 text-[10px] text-muted-foreground max-w-[140px] truncate">
                             {getArchetypeDisplay(track.archetype, track.archetypeLabel, true)}
                           </span>
@@ -1489,7 +1590,10 @@ export function PlayerWorkspace({ initialCatalog }: PlayerWorkspaceProps) {
                                 <Button
                                   variant="ghost"
                                   size="icon-sm"
-                                  onClick={() => toggleFavorite(track.id)}
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    toggleFavorite(track.id);
+                                  }}
                                   aria-label={
                                     favoriteSet.has(track.id)
                                       ? "取消收藏"

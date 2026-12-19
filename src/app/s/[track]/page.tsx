@@ -5,29 +5,32 @@ import { SharedTrackPlayer } from "@/components/SharedTrackPlayer";
 import { SharedTrackUnavailable } from "@/components/SharedTrackUnavailable";
 import { getAuth } from "@/lib/auth";
 import {
-  getAuthorizedTrackSourceForUser,
-  getCatalogForUser,
-  getPublicTrackById,
+  getShareMetadataTrack,
+  resolveSharedTrackForAccess,
 } from "@/lib/server-catalog";
 import { Disc3 } from "lucide-react";
 
 export async function generateMetadata({
   params,
+  searchParams,
 }: {
   params: Promise<{ track: string }>;
+  searchParams: Promise<{ st?: string }>;
 }): Promise<Metadata> {
   const { track: rawTrack } = await params;
+  const { st: rawToken } = await searchParams;
   const trackId = decodeURIComponent(rawTrack || "");
-  const publicTrack = getPublicTrackById(trackId);
-  if (!publicTrack) {
+  const shareToken = typeof rawToken === "string" ? rawToken : undefined;
+  const trackMeta = getShareMetadataTrack(trackId, shareToken);
+  if (!trackMeta) {
     return {
       title: "清徽雅韵 · 音乐播放",
       description: "点击打开专属单曲播放页，支持高音质在线试听与同步滚动歌词。",
     };
   }
   return {
-    title: `${publicTrack.title} - ${publicTrack.artist}`,
-    description: `正在分享《${publicTrack.title}》（${publicTrack.key} · ${Math.round(publicTrack.bpm)} BPM），点击立即在线播放并查看同步歌词。`,
+    title: `${trackMeta.title} - ${trackMeta.artist}`,
+    description: `正在分享《${trackMeta.title}》（${trackMeta.key} · ${Math.round(trackMeta.bpm)} BPM），点击立即在线播放并查看同步歌词。`,
   };
 }
 
@@ -42,12 +45,16 @@ function TrackFallbackLoading() {
 
 async function DynamicSharedTrack({
   params,
+  searchParams,
 }: {
   params: Promise<{ track: string }>;
+  searchParams: Promise<{ st?: string }>;
 }) {
   const requestHeaders = await headers();
   const { track: rawTrack } = await params;
+  const { st: rawToken } = await searchParams;
   const trackId = decodeURIComponent(rawTrack || "");
+  const shareToken = typeof rawToken === "string" ? rawToken : undefined;
 
   let sessionUser: { username?: string | null } | null = null;
   try {
@@ -61,32 +68,33 @@ async function DynamicSharedTrack({
     sessionUser = null;
   }
 
-  const authorized = getAuthorizedTrackSourceForUser(sessionUser, trackId);
-  if (!authorized) {
+  const resolved = resolveSharedTrackForAccess({
+    user: sessionUser,
+    trackId,
+    shareToken,
+  });
+  if (!resolved) {
     return <SharedTrackUnavailable />;
   }
 
-  const catalog = getCatalogForUser(sessionUser);
-  const siblings = catalog.tracks.filter(
-    (item) => item.artistSlug === authorized.track.artistSlug
-  );
-
   return (
     <SharedTrackPlayer
-      initialTrack={authorized.track}
-      siblingTracks={siblings}
+      initialTrack={resolved.track}
+      siblingTracks={resolved.siblings}
     />
   );
 }
 
 export default function ShareTrackPage({
   params,
+  searchParams,
 }: {
   params: Promise<{ track: string }>;
+  searchParams: Promise<{ st?: string }>;
 }) {
   return (
     <Suspense fallback={<TrackFallbackLoading />}>
-      <DynamicSharedTrack params={params} />
+      <DynamicSharedTrack params={params} searchParams={searchParams} />
     </Suspense>
   );
 }

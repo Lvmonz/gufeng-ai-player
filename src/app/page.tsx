@@ -5,18 +5,19 @@ import { SharedTrackPlayer } from "@/components/SharedTrackPlayer";
 import { SharedTrackUnavailable } from "@/components/SharedTrackUnavailable";
 import { getAuth } from "@/lib/auth";
 import {
-  getAuthorizedTrackSourceForUser,
   getCatalogForUser,
+  resolveSharedTrackForAccess,
 } from "@/lib/server-catalog";
 
 async function DynamicPlayerPage({
   searchParams,
 }: {
-  searchParams: Promise<{ track?: string }>;
+  searchParams: Promise<{ track?: string; st?: string }>;
 }) {
   const requestHeaders = await headers();
-  const { track: rawTrack } = await searchParams;
-  const sharedTrackId = typeof rawTrack === "string" ? rawTrack.trim() : "";
+  const sp = await searchParams;
+  const sharedTrackId = typeof sp?.track === "string" ? sp.track.trim() : "";
+  const shareToken = typeof sp?.st === "string" ? sp.st.trim() : undefined;
 
   let sessionUser: { username?: string | null } | null = null;
   try {
@@ -31,18 +32,18 @@ async function DynamicPlayerPage({
   }
 
   if (sharedTrackId) {
-    const authorized = getAuthorizedTrackSourceForUser(sessionUser, sharedTrackId);
-    if (!authorized) {
+    const resolved = resolveSharedTrackForAccess({
+      user: sessionUser,
+      trackId: sharedTrackId,
+      shareToken,
+    });
+    if (!resolved) {
       return <SharedTrackUnavailable />;
     }
-    const catalog = getCatalogForUser(sessionUser);
-    const siblings = catalog.tracks.filter(
-      (item) => item.artistSlug === authorized.track.artistSlug
-    );
     return (
       <SharedTrackPlayer
-        initialTrack={authorized.track}
-        siblingTracks={siblings}
+        initialTrack={resolved.track}
+        siblingTracks={resolved.siblings}
       />
     );
   }
@@ -54,7 +55,7 @@ async function DynamicPlayerPage({
 export default function HomePage({
   searchParams,
 }: {
-  searchParams: Promise<{ track?: string }>;
+  searchParams: Promise<{ track?: string; st?: string }>;
 }) {
   const publicCatalog = getCatalogForUser(null);
   return (
