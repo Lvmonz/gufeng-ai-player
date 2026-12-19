@@ -54,6 +54,11 @@ export function getVisibleTrackIdSetForUser(
   return publicTrackIdSet;
 }
 
+/** Return a public track for metadata without reading request headers. */
+export function getPublicTrackById(trackId: string): TrackItem | null {
+  return publicTrackById.get(trackId) ?? null;
+}
+
 /**
  * Resolve upstream source audio URL if and only if the track exists and is visible to `user`.
  */

@@ -386,65 +386,53 @@ export function PlayerWorkspace({ initialCatalog }: PlayerWorkspaceProps) {
 
   const activeQueue = filteredTracks.length > 0 ? filteredTracks : catalog.tracks;
 
-  const syncTrackUrlParam = useCallback((trackId: string) => {
+  const copyTrackShareUrl = useCallback((track: TrackItem) => {
     if (typeof window === "undefined") return;
-    const url = new URL(window.location.href);
-    url.searchParams.set("track", trackId);
-    window.history.replaceState(null, "", `${url.pathname}${url.search}${url.hash}`);
-  }, []);
+    const shareUrl = `${window.location.origin}/s/${encodeURIComponent(track.id)}`;
 
-  const copyTrackShareUrl = useCallback(
-    (track: TrackItem) => {
-      if (typeof window === "undefined") return;
-      const url = new URL("/", window.location.origin);
-      url.searchParams.set("track", track.id);
-      const shareUrl = url.toString();
-
-      const finishCopy = (ok: boolean) => {
-        if (shareTimerRef.current !== null) {
-          window.clearTimeout(shareTimerRef.current);
-        }
-        if (ok) {
-          setCopiedTrackId(track.id);
-          setShareToast(`已复制《${track.title}》播放链接，任何人打开即可播放`);
-        } else {
-          setShareToast(`请手动复制播放链接：${shareUrl}`);
-        }
-        shareTimerRef.current = window.setTimeout(() => {
-          setCopiedTrackId(null);
-          setShareToast(null);
-          shareTimerRef.current = null;
-        }, 2800);
-      };
-
-      const fallbackCopy = () => {
-        try {
-          const textarea = document.createElement("textarea");
-          textarea.value = shareUrl;
-          textarea.setAttribute("readonly", "");
-          textarea.style.position = "fixed";
-          textarea.style.opacity = "0";
-          document.body.appendChild(textarea);
-          textarea.select();
-          const copied = document.execCommand("copy");
-          document.body.removeChild(textarea);
-          finishCopy(copied);
-        } catch {
-          finishCopy(false);
-        }
-      };
-
-      if (navigator.clipboard?.writeText) {
-        void navigator.clipboard
-          .writeText(shareUrl)
-          .then(() => finishCopy(true))
-          .catch(() => fallbackCopy());
-      } else {
-        fallbackCopy();
+    const finishCopy = (ok: boolean) => {
+      if (shareTimerRef.current !== null) {
+        window.clearTimeout(shareTimerRef.current);
       }
-    },
-    []
-  );
+      if (ok) {
+        setCopiedTrackId(track.id);
+        setShareToast(`已复制《${track.title}》播放链接，任何人打开即可播放`);
+      } else {
+        setShareToast(`请手动复制播放链接：${shareUrl}`);
+      }
+      shareTimerRef.current = window.setTimeout(() => {
+        setCopiedTrackId(null);
+        setShareToast(null);
+        shareTimerRef.current = null;
+      }, 2800);
+    };
+
+    const fallbackCopy = () => {
+      try {
+        const textarea = document.createElement("textarea");
+        textarea.value = shareUrl;
+        textarea.setAttribute("readonly", "");
+        textarea.style.position = "fixed";
+        textarea.style.opacity = "0";
+        document.body.appendChild(textarea);
+        textarea.select();
+        const copied = document.execCommand("copy");
+        document.body.removeChild(textarea);
+        finishCopy(copied);
+      } catch {
+        finishCopy(false);
+      }
+    };
+
+    if (navigator.clipboard?.writeText) {
+      void navigator.clipboard
+        .writeText(shareUrl)
+        .then(() => finishCopy(true))
+        .catch(() => fallbackCopy());
+    } else {
+      fallbackCopy();
+    }
+  }, []);
 
   useEffect(() => {
     return () => {
@@ -621,14 +609,13 @@ export function PlayerWorkspace({ initialCatalog }: PlayerWorkspaceProps) {
       setDuration(track.durationSec || 0);
       setAudioError(null);
       setIsPlaying(true);
-      syncTrackUrlParam(track.id);
       setSharedBanner((prev) =>
         prev && prev.status === "matched" && prev.track.id === track.id
           ? { ...prev, autoplayBlocked: false }
           : prev
       );
     },
-    [attemptAudioPlayback, syncTrackUrlParam]
+    [attemptAudioPlayback]
   );
 
   const playNext = useCallback(
